@@ -10,7 +10,7 @@ Po 26 letech byl původní projekt obnoven v moderním C++17 a Raylibu. Nová ve
 
 ## Screenshot
 
-![Motocykly 2000 – HD Edition](docs/screenshots/motocykly2000.png)
+![Motocykly 2000 – HD Edition](docs/screenshots/menu.png)
 
 ## Ovládání
 
