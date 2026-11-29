@@ -1,82 +1,95 @@
-# Motocykly 2000 – Návod na kompilaci (Build) a přípravu distribuce
+# Motocykly 2000 – HD Edition
 
-Tento dokument popisuje kompletní postup pro sestavení samostatně spustitelného souboru (`Motocykly2000.exe`) a čistého distribučního balíčku (`Motocykly2000_HD.zip`) pro operační systém Windows.
+![Motocykly 2000 – hra](docs/screenshots/motocykly2000.png)
 
----
+## O projektu
 
-## 1. Požadavky na vývojové prostředí
+**Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů. Původní hra vznikla jako středoškolský projekt kolem roku 2000 v jazyce C pro MS-DOS v Turbo/Borland C a grafickou knihovnou BGI. 
 
-- **Operační systém:** Windows 10 / 11 (64-bit)
-- **Kompilátor:** `w64devkit` (GCC / MinGW-w64 s podporou C++17)
-- **Knihovna:** Raylib 5.x (zdrojové kódy a statická knihovna `libraylib.a` umístěná v `C:\raylib\raylib\src`)
+Po 26 letech byl původní projekt obnoven v moderním C++17 a Raylibu 5. Nová verze zachovává původní vzhled, data i atmosféru a zároveň umožňuje spuštění jako samostatná aplikace pro Windows. Jízdu ovlivňují převodové poměry jednotlivých rychlostních stupňů a další technické parametry skutečných motocyklů.
 
-### Aktuální struktura repozitáře v `C:\Motocykly2000`
+## Screenshoty
+
+![Nabídka hry](docs/screenshots/menu.png)
+
+## Ovládání
+
+- **Levé tlačítko myši (LMB):** plyn
+- **Pravé tlačítko myši (RMB):** brzda
+- **W / Šipka nahoru:** zařazení vyššího rychlostního stupně
+  - alternativně: podržet LMB a klepnout RMB
+- **S / Šipka dolů:** řazení dolů / podřazování
+  - alternativně: podržet RMB a klepnout LMB
+- **Myš vlevo / vpravo:** naklánění motocyklu
+- **MEZERNÍK:** jízda po zadním kole
+  - další způsob: v neutrálu zvýšit otáčky nad 65 % a zařadit první rychlostní stupeň
+- **F1 / H:** podrobná nápověda v menu
+- **M:** vypnutí nebo zapnutí zvuku
+- **ESC:** návrat zpět nebo ukončení hry
+
+## Funkce
+
+- výběr motocyklu z původního katalogu,
+- technické parametry a popisy jednotlivých motocyklů,
+- simulace jízdních vlastností podle převodových poměrů a technických parametrů,
+- režimy `DEMO`, `MENU`, `SUBMENU`, `RACE` a `SCREENSAVER`,
+- zvuk, grafika a hudební doprovod,
+- katalog a tratě načtené z původních souborů projektu,
+- rozpracovaná webová verze pomocí HTML a WebAssembly.
+
+## Podporované platformy
+
+- **Windows 10 / 11 (64bit):** dostupná a sestavená HD verze.
+- **Web prohlížeč:** plánovaná publikace přes WebAssembly a GitHub Pages. Webová verze je rozpracována a zatím není součástí hotové distribuce.
+
+## Spuštění
+
+Rozbalte distribuční balíček a spusťte soubor `Motocykly2000.exe`. Pokud Windows Defender zobrazí modré upozornění, klikněte na **Další informace** a poté na **Přesto spustit**.
+
+## Sestavení
+
+Požadavky:
+
+- Windows 10 / 11, 64bitový systém,
+- kompilátor `w64devkit` s podporou C++17,
+- Raylib 5 a statická knihovna `libraylib.a`.
+
+Otevřete terminál `w64devkit` v kořenovém adresáři projektu a sestavte Windows aplikaci příkazem:
+
+```bash
+g++ src/main.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm
+```
+
+Zkompilovaný soubor `Motocykly2000.exe` lze spolu se složkou `data/` použít jako samostatný distribuční balíček pro Windows. Příkaz `-mwindows` se nepoužívá, protože aplikace obsahuje konzolovou správu motocyklů používající standardní vstup a výstup.
+
+Podrobnější informace o kompilaci a distribuci naleznete v souboru [README_BUILD.md](README_BUILD.md), pokud je dostupný.
+
+## Struktura repozitáře
 
 ```text
 Motocykly2000/
 ├── src/
-│   ├── main.cpp          # Hlavní herní smyčka, stavový automat (DEMO, MENU, SUBMENU, RACE, SCREENSAVER) a UI
-│   └── engine.hpp        # Načítání originálních assetů, vyhledávání v podsložkách (ResolveAssetPath), tratě a zvuk
+│   ├── main.cpp          # Herní smyčka a stavový automat
+│   └── engine.hpp        # Assety, tratě, zvuk a pomocné funkce
 ├── data/
-│   ├── katalog/          # znacky.ini a seznamy modelů (*.txt)
-│   ├── motocykly/        # Technické parametry (*.dat) a popisy (*.inf)
-│   ├── grafika/          # Obrázky, textury a palety (*.bmp, *.tex, *.pal)
-│   └── trate/            # Mapové podklady tratí (0.bmp, 1.bmp, 2.bmp...)
-├── legacy_dos/           # Archivní zdrojový kód z roku 2000/2002 (MOTO.c, BGI fonty)
-├── dist/                 # Čistá distribuční složka pro Windows (.exe + data/)
-└── docs/                 # Webová verze pro GitHub Pages (index.html, .wasm, .data)
-2. Statická kompilace spustitelného souboru (.exe)
-Aby hra fungovala na cizích počítačích bez nutnosti instalovat w64devkit nebo přikládat externí knihovny (libstdc++-6.dll, libgcc_s_seh-1.dll, raylib.dll), musí být přeložena se statickým linkováním.
+│   ├── katalog/          # Seznamy motocyklů
+│   ├── motocykly/        # Parametry a popisy
+│   ├── grafika/          # Obrázky, textury a palety
+│   └── trate/            # Mapy a podklady tratí
+├── legacy_dos/           # Původní zdrojové soubory z let 2000/2002
+├── docs/                 # Screenshoty a připravovaná webová verze
+├── dist/                 # Windows distribuční složka
+├── README.md             # Dokumentace projektu
+├── README_BUILD.md       # Návod na sestavení a distribuci
+└── LICENSE               # Licence MIT
+```
 
-Otevři terminál w64devkit v adresáři C:\Motocykly2000 a spusť:
+Původní data jsou zachována ve formátech `.ini`, `.txt`, `.dat`, `.inf`, `.tex`, `.pal` a `.bmp`. Moderní verze je načítá bez ohledu na velikost písmen a hledá je také v odpovídajících podsložkách.
 
-Bash
-g++ src/main.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm
-Poznámka ke konzolovému oknu: Nepřidávej přepínač -mwindows. Funkce SpravaMotocykluKonzole() v menu využívá standardní konzolový vstup a výstup (std::cin / std::cout) pro přidávání nových motocyklů.
+## Historie projektu
 
-Ověření nezávislosti na externích .dll
-Pomocí objdump zkontroluj, že binárka vyžaduje pouze standardní systémové knihovny Windows:
+Původní zdrojový kód byl napsán v Borland C a používal grafiku BGI a zvuk PC Speakeru. Archivní verze je uchována ve složce `legacy_dos/`. Moderní implementace používá C++17 a Raylib 5; plánovaná verze pro prohlížeč bude sestavena pomocí Emscriptenu, OpenGL ES 2 a WebAssembly.
 
-Bash
-objdump -p Motocykly2000.exe | grep "DLL Name:"
-Očekávaný výstup obsahuje pouze knihovny systému Windows (GDI32.dll, KERNEL32.dll, msvcrt.dll, SHELL32.dll, USER32.dll, WINMM.dll).
+## Licence
 
-3. Příprava čisté distribuční složky a ZIP archivu
-Protože jsou herní assety již roztříděné ve složce data/*, příprava distribuce spočívá pouze v přeložení binárky, zkopírování složky data/, vygenerování návodu CTI_ME.txt a zabalení do ZIP archivu.
-
-Cílová struktura balíčku
-Plaintext
-Motocykly2000_HD/
-├── Motocykly2000.exe
-├── CTI_ME.txt
-└── data/
-    ├── katalog/          # znacky.ini, *.txt se seznamy modelů
-    ├── motocykly/        # *.dat, *.inf s parametry a popisy
-    ├── grafika/          # *.tex, *.pal, *.bmp kromě tratí
-    └── trate/            # 0.bmp, 1.bmp, 2.bmp...
-Automatizovaný příkaz pro sestavení distribuce a ZIPu
-V terminálu w64devkit (C:/Motocykly2000 $) spusť následující blok:
-
-Bash
-rm -rf dist && mkdir -p dist && \
-g++ src/main.cpp -o dist/Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm && \
-cp -f dist/Motocykly2000.exe Motocykly2000.exe && \
-cp -r data dist/data && \
-cat << 'EOF' > dist/CTI_ME.txt
-MOTOCYKLY 2000 - HD Edition
-===========================
-
-Spusteni:
-Spustte soubor Motocykly2000.exe.
-(Pokud Windows Defender zobrazi modre upozorneni, kliknete na "Dalsi informace" -> "Presto spustit".)
-
-Ovladani:
-- Leve tlacitko mysi (LMB): Plyn
-- Prave tlacitko mysi (RMB): Brzda
-- W / Sipka nahoru (nebo drzet LMB + kliknout RMB): Razeni nahoru
-- S / Sipka dolu (nebo drzet RMB + kliknout LMB): Podrazovani
-- Pohyb mysi vlevo / vpravo: Naklapeni motocyklu
-- MEZERNIK (SPACE): Jizda po zadnim kole (nebo na neutral vytocit nad 65 % a zaradit 1)
-- F1 / H: Podrobna napoveda v menu
-- M: Ztlumit / zapnout zvuk
-- ESC: Zpet / Konec
+Projekt je distribuován pod licencí MIT. Podrobnosti najdete v souboru [LICENSE](LICENSE).
