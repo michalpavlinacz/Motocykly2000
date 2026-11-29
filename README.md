@@ -1,95 +1,120 @@
 # Motocykly 2000 – HD Edition
 
-![Motocykly 2000 – hra](docs/screenshots/motocykly2000.png)
+![Jízda ve hře](docs/screenshots/motocykly2000.png)
 
-## O projektu
+**Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů. Původní hra vznikla jako středoškolský projekt kolem roku 2000 v jazyce C pro MS-DOS. Po 26 letech byla obnovena v C++17 a Raylibu 5.
 
-**Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů. Původní hra vznikla jako středoškolský projekt kolem roku 2000 v jazyce C pro MS-DOS v Turbo/Borland C a grafickou knihovnou BGI. 
-
-Po 26 letech byl původní projekt obnoven v moderním C++17 a Raylibu 5. Nová verze zachovává původní vzhled, data i atmosféru a zároveň umožňuje spuštění jako samostatná aplikace pro Windows. Jízdu ovlivňují převodové poměry jednotlivých rychlostních stupňů a další technické parametry skutečných motocyklů.
+Moderní verze zachovává původní katalogová data a grafické assety a převádí je do samostatně spustitelné aplikace pro Windows. Simulace používá technické údaje každého motocyklu, například převodové poměry, otáčky motoru a rozměry pneumatik.
 
 ## Screenshoty
 
 ![Nabídka hry](docs/screenshots/menu.png)
+
+## Jak hra funguje
+
+1. V katalogu vyberte značku a model motocyklu.
+2. V detailu modelu si prohlédněte popis, technické údaje a orientační maximální rychlosti na jednotlivé rychlostní stupně.
+3. Vyberte profil tratě a spusťte jízdu.
+4. Zrychlujte, řaďte a ovládejte náklon myší. Průběh jízdy zobrazuje rychlost, otáčky, zařazený stupeň, čas, vzdálenost a postup okruhem.
+
+Hra začíná úvodní prezentací, pokračuje katalogem a detailem motocyklu a po nečinnosti v menu přejde do spořiče obrazovky. Z menu lze také otevřít správu katalogu motocyklů.
 
 ## Ovládání
 
 - **Levé tlačítko myši (LMB):** plyn
 - **Pravé tlačítko myši (RMB):** brzda
 - **W / Šipka nahoru:** zařazení vyššího rychlostního stupně
-  - alternativně: podržet LMB a klepnout RMB
-- **S / Šipka dolů:** řazení dolů / podřazování
-  - alternativně: podržet RMB a klepnout LMB
-- **Myš vlevo / vpravo:** naklánění motocyklu
-- **MEZERNÍK:** jízda po zadním kole
-  - další způsob: v neutrálu zvýšit otáčky nad 65 % a zařadit první rychlostní stupeň
+  - alternativně: podržte LMB a klepněte RMB
+- **S / Šipka dolů:** podřazení
+  - alternativně: podržte RMB a klepněte LMB
+- **Myš vlevo / vpravo:** řízení a naklánění v zatáčkách
+- **MEZERNÍK:** pokus o jízdu po zadním kole (wheelie) na 1. nebo 2. stupni při přidávání plynu
 - **F1 / H:** podrobná nápověda v menu
 - **M:** vypnutí nebo zapnutí zvuku
-- **ESC:** návrat zpět nebo ukončení hry
+- **ESC:** návrat z jízdy či detailu; v hlavním menu ukončení hry
 
-## Funkce
+## Otáčky motoru
 
-- výběr motocyklu z původního katalogu,
-- technické parametry a popisy jednotlivých motocyklů,
-- simulace jízdních vlastností podle převodových poměrů a technických parametrů,
-- režimy `DEMO`, `MENU`, `SUBMENU`, `RACE` a `SCREENSAVER`,
-- zvuk, grafika a hudební doprovod,
-- katalog a tratě načtené z původních souborů projektu,
-- rozpracovaná webová verze pomocí HTML a WebAssembly.
+Otáčky se při přidání plynu postupně zvyšují. Rychlost jejich nárůstu závisí na zařazeném stupni a aktuální zóně otáček: nejrychleji motor nabíhá od volnoběhu do nižších otáček, nad polovinou červené zóny se přírůstek postupně snižuje. Po uvolnění plynu otáčky klesají.
+
+Na neutrálu se motor drží na volnoběhu odvozeném od hodnoty `c_ot`. Plyn v neutrálu zvyšuje otáčky bez pohybu vpřed. Brzdou lze neutrální rychlost postupně snižovat.
+
+Po zařazení rychlostního stupně se otáčky svážou s rychlostí pomocí převodové konstanty daného stupně:
+
+```text
+rychlost = otáčky × převodová konstanta
+```
+
+Při řazení hra přepočítá otáčky na základě aktuální rychlosti. Výjimkou je přechod z neutrálu do prvního stupně při wheelie. Otáčky jsou omezeny hodnotou `c_ot` a červená zóna tachometru je založená na kombinaci `c_ot` a `max_ot`.
+
+Přidávání rychlosti a otáček je zjednodušené — simulace nenese hmotnost, aerodynamický odpor ani reálnou dynamiku motorového momentu.
+
+## Jízda po zadním kole
+
+Wheelie lze zahájit dvěma způsoby:
+
+- **Z neutrálu:** držte plyn, vytočte motor nad 65 % hodnoty `c_ot` a zařaďte první stupeň. Hra poté nastaví otáčky přibližně na 80 % `c_ot` a aktivuje wheelie.
+- **Za jízdy:** na prvním nebo druhém stupni držte plyn a stiskněte mezerník, pokud otáčky přesahují 30 % hodnoty `c_ot`.
+
+Wheelie skončí při uvolnění plynu, při sešlápnutí brzdy bez plynu, poklesu otáček pod 25 % `c_ot`, zařazení neutrálu nebo rychlosti blízké nule. Při wheelie je reakce řízení utlumená.
+
+## Jízdní model a tratě
+
+Jde o zjednodušený herní model, nikoli o plnohodnotnou fyzikální simulaci. Pro každý stupeň se vypočítá převodní konstanta z primárního a sekundárního převodu, převodu daného stupně, obvodu kola a rozměru pneumatiky. Detail motocyklu zobrazuje orientační maximální rychlost v každém stupni při použití hodnoty `c_ot`.
+
+Trať je složena z úseků s délkou a zakřivením. Její profil určuje aktuální zakřivení vozovky a tím i směr zatáček. Hráč koriguje směr polohou myši; ve vyšší rychlosti roste vliv zatáčky a odstredivá síla. Při příliš velké odchylce od směru vozovky hra zpomalí motocykl a zruší wheelie.
+
+Ukazatel vzdálenosti, číslo kola a jeho postup vycházejí z délky zvoleného profilu. Hra má pouze sledování trasy; neobsahuje soupeře, cílový čas ani klasické pořadí závodníků.
+
+## Katalog, zvuk a grafika
+
+- Katalog je rozdělen podle značek a modelů; v detailu lze přepínat mezi modely stejné značky i profily tratí.
+- Data motocyklu zahrnují značku, model, převody, otáčky, typ motocyklu a rozměry pneumatiky a kola. Popis se načítá zvlášť.
+- Grafické sprity se volí podle kategorie motocyklu: chopper, silniční nebo cross. Kromě běžného naklánění existují i sprity zastavení a wheelie.
+- Zvuk motoru se syntetizuje podle otáček a plynu; menu používá krátké zvukové signály. Klávesou **M** lze zvuk vypnout nebo zapnout.
+- Správa motocyklů v menu umožňuje přes konzolové rozhraní přidat nebo odstranit záznam katalogu. Jde o funkci Windows sestavení, která vyžaduje dostupný konzolový vstup a výstup.
 
 ## Podporované platformy
 
-- **Windows 10 / 11 (64bit):** dostupná a sestavená HD verze.
-- **Web prohlížeč:** plánovaná publikace přes WebAssembly a GitHub Pages. Webová verze je rozpracována a zatím není součástí hotové distribuce.
+- **Windows 10 / 11 (64bit):** cílová platforma současného sestavení.
+- **Web:** WebAssembly/Emscripten a GitHub Pages jsou plánovaným portem; webová verze není v tomto repozitáři dokončenou distribucí.
 
 ## Spuštění
 
-Rozbalte distribuční balíček a spusťte soubor `Motocykly2000.exe`. Pokud Windows Defender zobrazí modré upozornění, klikněte na **Další informace** a poté na **Přesto spustit**.
+Rozbalte distribuční balíček včetně složky `data/` a spusťte `Motocykly2000.exe`. Hra potřebuje původní datové soubory; samotný spustitelný soubor nestačí. Pokud Windows Defender zobrazí upozornění, ověřte si původ souboru a rozhodněte se, zda jej chcete spustit.
 
-## Sestavení
+## Sestavení pro Windows
 
-Požadavky:
+Požadavky: Windows 10/11 (64bit), `w64devkit` s podporou C++17, Raylib 5 a její statická knihovna `libraylib.a`.
 
-- Windows 10 / 11, 64bitový systém,
-- kompilátor `w64devkit` s podporou C++17,
-- Raylib 5 a statická knihovna `libraylib.a`.
-
-Otevřete terminál `w64devkit` v kořenovém adresáři projektu a sestavte Windows aplikaci příkazem:
+V terminálu `w64devkit` z kořenového adresáře projektu spusťte:
 
 ```bash
 g++ src/main.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm
 ```
 
-Zkompilovaný soubor `Motocykly2000.exe` lze spolu se složkou `data/` použít jako samostatný distribuční balíček pro Windows. Příkaz `-mwindows` se nepoužívá, protože aplikace obsahuje konzolovou správu motocyklů používající standardní vstup a výstup.
-
-Podrobnější informace o kompilaci a distribuci naleznete v souboru [README_BUILD.md](README_BUILD.md), pokud je dostupný.
+Přepínač `-mwindows` nepoužívejte: správa katalogu používá `std::cin` a `std::cout`. Výslednou aplikaci distribuujte společně se složkou `data/`.
 
 ## Struktura repozitáře
 
 ```text
 Motocykly2000/
 ├── src/
-│   ├── main.cpp          # Herní smyčka a stavový automat
-│   └── engine.hpp        # Assety, tratě, zvuk a pomocné funkce
+│   ├── main.cpp          # Herní smyčka, stavy aplikace a simulace jízdy
+│   └── engine.hpp        # Načítání dat a assetů, zvuk, tratě a vykreslovací pomocné funkce
 ├── data/
-│   ├── katalog/          # Seznamy motocyklů
-│   ├── motocykly/        # Parametry a popisy
+│   ├── katalog/          # Seznam značek a modelů
+│   ├── motocykly/        # Technické údaje a popisy motocyklů
 │   ├── grafika/          # Obrázky, textury a palety
-│   └── trate/            # Mapy a podklady tratí
-├── legacy_dos/           # Původní zdrojové soubory z let 2000/2002
-├── docs/                 # Screenshoty a připravovaná webová verze
-├── dist/                 # Windows distribuční složka
-├── README.md             # Dokumentace projektu
-├── README_BUILD.md       # Návod na sestavení a distribuci
-└── LICENSE               # Licence MIT
+│   └── trate/            # Podklady tratí
+├── legacy_dos/           # Archiv původního projektu
+└── docs/screenshots/     # Snímky obrazovky
 ```
 
-Původní data jsou zachována ve formátech `.ini`, `.txt`, `.dat`, `.inf`, `.tex`, `.pal` a `.bmp`. Moderní verze je načítá bez ohledu na velikost písmen a hledá je také v odpovídajících podsložkách.
+Původní data používají formáty `.ini`, `.txt`, `.dat`, `.inf`, `.tex`, `.pal` a `.bmp`. Program hledá assety v kořenové složce i příslušných podsložkách `data/` a při vyhledávání názvů souborů ignoruje velikost písmen.
 
-## Historie projektu
+## Historie a licence
 
-Původní zdrojový kód byl napsán v Borland C a používal grafiku BGI a zvuk PC Speakeru. Archivní verze je uchována ve složce `legacy_dos/`. Moderní implementace používá C++17 a Raylib 5; plánovaná verze pro prohlížeč bude sestavena pomocí Emscriptenu, OpenGL ES 2 a WebAssembly.
-
-## Licence
+Původní hra byla napsána v jazyce C pro MS-DOS s grafikou BGI. Archivní soubory z původního projektu jsou ve složce `legacy_dos/`. Moderní verze používá C++17 a Raylib 5.
 
 Projekt je distribuován pod licencí MIT. Podrobnosti najdete v souboru [LICENSE](LICENSE).
