@@ -4,7 +4,7 @@
 
 ## O projektu
 
-**Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů, kterou Michal P. Pavelín vytvořil jako studentský projekt kolem roku 2000 v Borland C.
+**Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů, kterou Michal vytvořil jako studentský projekt kolem roku 2000 v Borland C.
 
 Po 26 letech byl původní projekt obnoven v moderním C++17 a Raylibu. Nová verze zachovává vzhled a zázemí staré hry, rozšiřuje ji o moderní vykreslování a umožňuje ji spustit jako samostatnou aplikaci pro Windows.
 
