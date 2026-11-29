@@ -4,13 +4,11 @@
 
 ## O projektu
 
-**Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů. Původní hra vznikla jako středoškolský projekt kolem roku 2000 v jazyce C pro MS-DOS, pravděpodobně s Turbo/Borland C a grafickou knihovnou BGI. Byla později upravena do verze z roku 2002.
+**Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů. Původní hra vznikla jako středoškolský projekt kolem roku 2000 v jazyce C pro MS-DOS v Turbo/Borland C a grafickou knihovnou BGI. 
 
 Po 26 letech byl původní projekt obnoven v moderním C++17 a Raylibu 5. Nová verze zachovává původní vzhled, data i atmosféru a zároveň umožňuje spuštění jako samostatná aplikace pro Windows. Jízdu ovlivňují převodové poměry jednotlivých rychlostních stupňů a další technické parametry skutečných motocyklů.
 
 ## Screenshoty
-
-![Jízda ve hře](docs/screenshots/motocykly2000.png)
 
 ![Nabídka hry](docs/screenshots/menu.png)
 
