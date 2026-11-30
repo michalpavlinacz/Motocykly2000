@@ -76,12 +76,35 @@ Ukazatel vzdálenosti, číslo kola a jeho postup vycházejí z délky zvolenéh
 
 ## Podporované platformy
 
-- **Windows 10 / 11 (64bit):** cílová platforma současného sestavení.
-- **Web:** WebAssembly/Emscripten a GitHub Pages jsou plánovaným portem; webová verze není v tomto repozitáři dokončenou distribucí.
+- **Windows 10 / 11 (64bit):** nativní desktopové sestavení včetně konzolové správy katalogu.
+- **Web (WebAssembly / Emscripten):** běží přímo v prohlížeči (Canvas + WebGL + WebAudio) s předbalenými daty katalogu; správa katalogu a tlačítko ukončení aplikace jsou ve webové verzi vypnuty (katalog je pouze ke čtení). Nasazení na GitHub Pages zajišťuje workflow [.github/workflows/pages.yml](.github/workflows/pages.yml).
+
+### Omezení a chování webové verze
+
+- **Zvuk (WebAudio):** prohlížeče blokují přehrávání zvuku až do první interakce uživatele — úvodní znělka při načtení bez kliknutí nebo stisku klávesy proto nemusí hrát hned od začátku, po prvním kliknutí/klávese již zvuk funguje normálně.
+- **Ovládání:** hra vyžaduje myš (levé a pravé tlačítko + pohyb pro náklon) a klávesnici (`W`/`S`, šipky, `MEZERNÍK`), je tedy určena především pro počítačové prohlížeče.
+- **Katalog:** ve webové verzi je katalog pouze ke čtení (`WEB EDICE // READ-ONLY`), konzolová správa motocyklů je dostupná jen ve Windows sestavení.
 
 ## Spuštění
 
+### Windows
+
 Rozbalte distribuční balíček včetně složky `data/` a spusťte `Motocykly2000.exe`. Hra potřebuje původní datové soubory; samotný spustitelný soubor nestačí. Pokud Windows Defender zobrazí upozornění, ověřte si původ souboru a rozhodněte se, zda jej chcete spustit.
+
+### Web (GitHub Pages)
+
+Webovou verzi lze hrát přímo v prohlížeči na adrese:
+
+```text
+https://michalpavlinacz.github.io/Motocykly2000/
+```
+
+Pro aktivaci automatického publikování v repozitáři na GitHubu:
+
+1. Pushněte změny do větve `main` (složka `dist/` je v `.gitignore` — webový build sestaví přímo GitHub Actions).
+2. V repozitáři na GitHubu otevřete **Settings → Pages**.
+3. V sekci **Build and deployment → Source** zvolte **GitHub Actions**.
+4. Po každém pushi do `main` (nebo po ručním spuštění v záložce **Actions**) se automaticky zkompiluje Raylib (tag `6.2`) i hra přes Emscripten a výsledek se nasadí na GitHub Pages. Průběh prvního nasazení lze zkontrolovat v záložce **Actions**.
 
 ## Sestavení pro Windows
 
@@ -95,6 +118,24 @@ g++ src/main.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -sta
 
 Přepínač `-mwindows` nepoužívejte: správa katalogu používá `std::cin` a `std::cout`. Výslednou aplikaci distribuujte společně se složkou `data/`.
 
+## Sestavení pro Web (WebAssembly / Emscripten)
+
+Požadavky: Emscripten SDK (`emsdk`, výchozí cesta `C:\raylib\emsdk`) a webové sestavení knihovny Raylib (`libraylib.web.a` v `C:\raylib\raylib\src`).
+
+Z kořenového adresáře projektu spusťte:
+
+```bat
+build_web.bat
+```
+
+Skript vygeneruje soubory `index.html`, `index.js`, `index.wasm` a `index.data` do složky `dist/web/`. Pro lokální otestování spusťte lokální HTTP server:
+
+```bash
+python -m http.server 8000 -d dist/web
+```
+
+a otevřete `http://localhost:8000` (WebAssembly nelze otevírat přímo přes `file://`).
+
 ## Struktura repozitáře
 
 ```text
@@ -102,11 +143,16 @@ Motocykly2000/
 ├── src/
 │   ├── main.cpp          # Herní smyčka, stavy aplikace a simulace jízdy
 │   └── engine.hpp        # Načítání dat a assetů, zvuk, tratě a vykreslovací pomocné funkce
+├── web/
+│   └── shell.html        # HTML šablona pro Emscripten WebAssembly build
+├── .github/workflows/
+│   └── pages.yml         # Automatický build a nasazení na GitHub Pages
 ├── data/
 │   ├── katalog/          # Seznam značek a modelů
 │   ├── motocykly/        # Technické údaje a popisy motocyklů
 │   ├── grafika/          # Obrázky, textury a palety
 │   └── trate/            # Podklady tratí
+├── build_web.bat         # Skript pro lokální sestavení webové verze na Windows
 ├── legacy_dos/           # Archiv původního projektu
 └── docs/screenshots/     # Snímky obrazovky
 ```
