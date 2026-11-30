@@ -1,48 +1,39 @@
 #include "engine.hpp"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
 enum class AppState { DEMO, MENU, SUBMENU, RACE, SCREENSAVER };
 
-int main(int argc, char* argv[]) {
-    if (argc > 0 && argv[0]) {
-        std::error_code ec;
-        auto exeDir = std::filesystem::path(argv[0]).parent_path();
-        if (!exeDir.empty()) std::filesystem::current_path(exeDir, ec);
-    }
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
-    InitWindow(WIN_W, WIN_H, "Motocykly 2000 - HD Edition");
-    SetExitKey(KEY_NULL);
-    SetTargetFPS(60);
-
+struct AppContext {
     EngineAudio audio;
-    audio.Init();
-
     Camera2D cam{};
-    cam.zoom = 1.0f;
-
     AppState state = AppState::DEMO;
+    bool shouldExit = false;
 
     int demoSlide = 1;
     double demoTimer = 0.0;
     double demoStartTime = -1.0;
-    Texture2D demoTex = LoadBmp16("1dem.bmp");
+    Texture2D demoTex{};
 
-    std::vector<std::string> znacky = ReadLines("znacky.ini");
+    std::vector<std::string> znacky;
     int selectedBrandIdx = -1;
     std::vector<std::string> modelyZnacky;
-    Texture2D menuLogoTex{0};
-    double idleTimer = GetTime();
-    Vector2 lastMouse = GetMousePosition();
+    Texture2D menuLogoTex{};
+    double idleTimer = 0.0;
+    Vector2 lastMouse{};
 
-    std::vector<TrackInfo> tracks = DiscoverTracks();
+    std::vector<TrackInfo> tracks;
     int selectedTrackIdx = 0;
 
     MotoData currentMoto;
     std::vector<std::string> currentInfLines;
-    Texture2D subMotoTex{0};
+    Texture2D subMotoTex{};
 
     struct LinePoint { float x, y, angle; };
-    std::array<LinePoint, 6> spPoints;
-    std::array<Color, 3> spColors;
+    std::array<LinePoint, 6> spPoints{};
+    std::array<Color, 3> spColors{};
 
     CategorySprites raceSprites;
     float rychlost = 0.0f;
@@ -60,7 +51,7 @@ int main(int argc, char* argv[]) {
     bool soundMuted      = false;
     bool showHelpModal   = false;
 
-    auto EnterMenu = [&]() {
+    void EnterMenu() {
         znacky = ReadLines("znacky.ini");
         selectedBrandIdx = -1;
         modelyZnacky.clear();
@@ -69,18 +60,18 @@ int main(int argc, char* argv[]) {
         menuLogoTex = LoadBmp16(logos[GetRandomValue(0, 2)]);
         idleTimer = GetTime();
         state = AppState::MENU;
-    };
+    }
 
-    auto EnterSubmenu = [&](const std::string& datFile) {
+    void EnterSubmenu(const std::string& datFile) {
         if (!LoadMotoData(datFile, currentMoto)) return;
         currentInfLines = ReadLines(currentMoto.fileStem + ".inf");
         SafeUnloadTexture(subMotoTex);
         subMotoTex = LoadBmp16(currentMoto.fileStem + ".bmp");
         if (!subMotoTex.id) subMotoTex = LoadBmp16("default.bmp");
         state = AppState::SUBMENU;
-    };
+    }
 
-    auto EnterRace = [&]() {
+    void EnterRace() {
         LoadVgaPalette("barvy.pal");
         raceSprites.Unload();
         raceSprites.Load(currentMoto.typ_m);
@@ -98,9 +89,9 @@ int main(int argc, char* argv[]) {
         speedNeutral = 0.0f;
         raceStartTime = GetTime();
         state = AppState::RACE;
-    };
+    }
 
-    auto EnterScreensaver = [&]() {
+    void EnterScreensaver() {
         for (int i = 0; i < 6; ++i) {
             spPoints[i] = {
                 static_cast<float>(GetRandomValue(20, VIRT_W - 20)),
@@ -110,9 +101,34 @@ int main(int argc, char* argv[]) {
         }
         spColors = {UI_ACCENT, UI_ACCENT_2, {74, 222, 128, 255}};
         state = AppState::SCREENSAVER;
-    };
+    }
 
-    while (!WindowShouldClose()) {
+    void Init() {
+        SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+#ifdef __EMSCRIPTEN__
+        int initW = EM_ASM_INT({ return window.innerWidth; });
+        int initH = EM_ASM_INT({ return window.innerHeight; });
+        InitWindow(initW > 0 ? initW : WIN_W, initH > 0 ? initH : WIN_H, "Motocykly 2000 - HD Edition");
+#else
+        InitWindow(WIN_W, WIN_H, "Motocykly 2000 - HD Edition");
+        SetTargetFPS(60);
+#endif
+        SetExitKey(KEY_NULL);
+
+        audio.Init();
+        cam.zoom = 1.0f;
+
+        demoTex = LoadBmp16("1dem.bmp");
+        znacky = ReadLines("znacky.ini");
+        idleTimer = GetTime();
+        lastMouse = GetMousePosition();
+        tracks = DiscoverTracks();
+    }
+
+    void UpdateAndDraw() {
+        float dt = std::clamp(GetFrameTime(), 0.0f, 0.05f);
+        float dt60 = dt * 60.0f;
+
         float scale = std::min(static_cast<float>(GetScreenWidth()) / VIRT_W,
                                static_cast<float>(GetScreenHeight()) / VIRT_H);
         float offsetX = (GetScreenWidth() - VIRT_W * scale) * 0.5f;
@@ -163,7 +179,9 @@ int main(int argc, char* argv[]) {
                     if (!soundMuted) audio.Beep(440.0f, 0.04f);
                 }
             } else {
-                if (IsKeyPressed(KEY_ESCAPE)) break;
+#ifndef __EMSCRIPTEN__
+                if (IsKeyPressed(KEY_ESCAPE)) shouldExit = true;
+#endif
 
                 if (rawMouse.x != lastMouse.x || rawMouse.y != lastMouse.y || IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
                     idleTimer = GetTime();
@@ -177,12 +195,14 @@ int main(int argc, char* argv[]) {
                         showHelpModal = true;
                         if (!soundMuted) audio.Beep(880.0f, 0.04f);
                     }
-                    if (mx >= 605 && mx <= 630 && my >= 8 && my <= 30) break;
+#ifndef __EMSCRIPTEN__
+                    if (mx >= 605 && mx <= 630 && my >= 8 && my <= 30) shouldExit = true;
                     if (mx >= 435 && mx <= 625 && my >= 425 && my <= 460) {
                         if (!soundMuted) audio.Beep(880.0f, 0.045f);
                         SpravaMotocykluKonzole();
                         EnterMenu();
                     }
+#endif
                     if (mx >= 20 && mx <= 194 && my >= 48) {
                         int k = (my - 48) / 24;
                         if (k >= 0 && k < static_cast<int>(znacky.size())) {
@@ -245,8 +265,8 @@ int main(int argc, char* argv[]) {
                 EnterMenu();
             }
             for (int p = 0; p < 6; ++p) {
-                spPoints[p].x += std::cos(spPoints[p].angle) * 5.0f;
-                spPoints[p].y -= std::sin(spPoints[p].angle) * 5.0f;
+                spPoints[p].x += std::cos(spPoints[p].angle) * 5.0f * dt60;
+                spPoints[p].y -= std::sin(spPoints[p].angle) * 5.0f * dt60;
                 if (spPoints[p].x <= 0 || spPoints[p].x >= VIRT_W) {
                     spPoints[p].angle = PI - spPoints[p].angle;
                     spPoints[p].x = std::clamp(spPoints[p].x, 1.0f, static_cast<float>(VIRT_W - 1));
@@ -269,7 +289,7 @@ int main(int argc, char* argv[]) {
             bool lmbPressed = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
             bool rmbPressed = IsMouseButtonPressed(MOUSE_RIGHT_BUTTON);
 
-            float plus_ot = (currentMoto.c_ot / 70.0f) * 0.45f;
+            float plus_ot = (currentMoto.c_ot / 70.0f) * 0.45f * dt60;
 
             bool shiftUp   = (lmb && rmbPressed) || IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W);
             bool shiftDown = (rmb && lmbPressed) || IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S);
@@ -295,11 +315,11 @@ int main(int argc, char* argv[]) {
                     else otacky += plus_ot * 0.6f / (stupen + 1);
                 }
             } else {
-                otacky -= 6.0f * 0.45f;
+                otacky -= 6.0f * 0.45f * dt60;
             }
 
             if (rmb && !lmb && stupen != 0) {
-                rychlost = std::max(0.0f, rychlost - 1.5f);
+                rychlost = std::max(0.0f, rychlost - 1.5f * dt60);
                 if (currentMoto.konst[stupen] > 0.0f) otacky = rychlost / currentMoto.konst[stupen];
             }
 
@@ -316,8 +336,8 @@ int main(int argc, char* argv[]) {
                 if (otacky <= idleRpm) otacky = idleRpm;
                 else if (!lmb) otacky -= 2.0f * plus_ot;
 
-                if (rmb) speedNeutral -= 2.5f;
-                speedNeutral = std::max(0.0f, speedNeutral - 0.5f);
+                if (rmb) speedNeutral -= 2.5f * dt60;
+                speedNeutral = std::max(0.0f, speedNeutral - 0.5f * dt60);
                 rychlost = speedNeutral;
             } else {
                 otacky = std::clamp(otacky, 0.0f, static_cast<float>(currentMoto.c_ot));
@@ -355,25 +375,25 @@ int main(int argc, char* argv[]) {
                     }
                 }
             }
-            currentCurve += (targetCurve - currentCurve) * std::min(1.0f, GetFrameTime() * 3.0f);
+            currentCurve += (targetCurve - currentCurve) * std::min(1.0f, dt * 3.0f);
 
             if (rychlost > 0.5f) {
                 float steerInput = ((mx - 320.0f) / 36.0f) / (wheelie ? 2.2f : 1.0f);
                 float centrifugal = currentCurve * (rychlost / 42.0f);
-                pm += (steerInput - centrifugal) * (GetFrameTime() * 60.0f);
-                horizonPan -= currentCurve * (rychlost / 95.0f) * (GetFrameTime() * 60.0f);
+                pm += (steerInput - centrifugal) * dt60;
+                horizonPan -= currentCurve * (rychlost / 95.0f) * dt60;
 
                 if (std::abs(pm) > 160.0f) {
-                    rychlost = std::max(0.0f, rychlost - 1.3f);
+                    rychlost = std::max(0.0f, rychlost - 1.3f * dt60);
                     if (stupen != 0 && currentMoto.konst[stupen] > 0.0f) otacky = rychlost / currentMoto.konst[stupen];
                     wheelie = false;
                 }
                 pm = std::clamp(pm, -320.0f, 320.0f);
             }
 
-            roadScroll += rychlost * GetFrameTime() * 0.03f;
+            roadScroll += rychlost * dt * 0.03f;
             if (roadScroll >= 1.0f) roadScroll -= 1.0f;
-            km += rychlost * (GetFrameTime() / 3600.0f);
+            km += rychlost * (dt / 3600.0f);
             bstupen = stupen;
 
             audio.Update(otacky, gasOn, !soundMuted);
@@ -407,11 +427,15 @@ int main(int argc, char* argv[]) {
             bool hoverHelp = (mx >= 475 && mx <= 545 && my >= 8 && my <= 30);
             DrawRectangleRounded({950, 16, 140, 44}, 0.25f, 6, (hoverHelp || showHelpModal) ? UI_ACCENT_2 : UI_CARD_BG);
             DrawText("Napoveda", 972, 26, 22, (hoverHelp || showHelpModal) ? UI_BG_DARK : UI_TEXT_MAIN);
+#ifdef __EMSCRIPTEN__
+            DrawText(GetTimeString().c_str(), 1150, 22, 28, UI_TEXT_MUTED);
+#else
             DrawText(GetTimeString().c_str(), 1110, 22, 28, UI_TEXT_MUTED);
 
             bool hoverClose = (mx >= 605 && mx <= 630 && my >= 8 && my <= 30);
             DrawRectangleRounded({1210, 16, 50, 44}, 0.25f, 6, hoverClose ? UI_ACCENT : UI_CARD_BG);
             DrawText("X", 1226, 26, 24, UI_TEXT_MAIN);
+#endif
 
             DrawRectangleRounded({28, 84, 372, 848}, 0.05f, 8, UI_CARD_BG);
             int y = 96;
@@ -454,9 +478,14 @@ int main(int argc, char* argv[]) {
             DrawText("5. Wheelie: SPACE nebo z N >65%", 890, 720, 19, UI_ACCENT);
             DrawText("F1: Podrobny navod | M: Zvuk", 890, 796, 19, UI_ACCENT_2);
 
+#ifdef __EMSCRIPTEN__
+            DrawRectangleRounded({870, 850, 380, 70}, 0.2f, 8, UI_CARD_BG);
+            DrawText("WEB EDICE // READ-ONLY", 914, 874, 22, UI_TEXT_MUTED);
+#else
             bool hoverAdd = (mx >= 435 && mx <= 625 && my >= 425 && my <= 460);
             DrawRectangleRounded({870, 850, 380, 70}, 0.2f, 8, hoverAdd ? UI_ACCENT_2 : UI_CARD_BG);
             DrawText("Sprava motocyklu", 936, 872, 26, hoverAdd ? UI_BG_DARK : UI_TEXT_MAIN);
+#endif
 
             if (showHelpModal) {
                 DrawRectangle(0, 0, VIRT_W, VIRT_H, {10, 12, 18, 225});
@@ -709,11 +738,45 @@ int main(int argc, char* argv[]) {
         EndDrawing();
     }
 
-    SafeUnloadTexture(demoTex);
-    SafeUnloadTexture(menuLogoTex);
-    SafeUnloadTexture(subMotoTex);
-    raceSprites.Unload();
-    audio.Close();
-    CloseWindow();
+    void Shutdown() {
+        SafeUnloadTexture(demoTex);
+        SafeUnloadTexture(menuLogoTex);
+        SafeUnloadTexture(subMotoTex);
+        raceSprites.Unload();
+        audio.Close();
+        CloseWindow();
+    }
+};
+
+#ifdef __EMSCRIPTEN__
+static void MainLoopCallback(void* arg) {
+    static_cast<AppContext*>(arg)->UpdateAndDraw();
+}
+#endif
+
+int main(int argc, char* argv[]) {
+#ifndef __EMSCRIPTEN__
+    if (argc > 0 && argv[0]) {
+        std::error_code ec;
+        auto exeDir = std::filesystem::path(argv[0]).parent_path();
+        if (!exeDir.empty()) std::filesystem::current_path(exeDir, ec);
+    }
+#else
+    (void)argc;
+    (void)argv;
+#endif
+
+    AppContext app;
+    app.Init();
+
+#ifdef __EMSCRIPTEN__
+    emscripten_set_main_loop_arg(MainLoopCallback, &app, 0, 1);
+#else
+    while (!WindowShouldClose() && !app.shouldExit) {
+        app.UpdateAndDraw();
+    }
+    app.Shutdown();
+#endif
+
     return 0;
 }

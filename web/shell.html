@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Motocykly 2000 – HD Edition</title>
+  <meta name="description" content="Motocykly 2000 – retro motocyklová simulace a katalog skutečných motocyklů v prohlížeči (WebAssembly / Raylib).">
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #161920;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas.emscripten {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      border: 0 none;
+      background-color: #000000;
+      outline: none;
+    }
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: #161920;
+      z-index: 10;
+      transition: opacity 0.25s ease;
+    }
+    #loading-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .title {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .subtitle {
+      font-size: 14px;
+      color: #94a3b8;
+    }
+    .progress-track {
+      width: 280px;
+      height: 8px;
+      background: #202530;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid #334155;
+    }
+    .progress-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #e63946, #38bdf8);
+      transition: width 0.15s ease;
+    }
+    #status {
+      font-size: 13px;
+      color: #94a3b8;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div id="loading-overlay">
+    <div class="title">MOTOCYKLY 2000 – HD</div>
+    <div class="subtitle">Načítání WebAssembly a katalogu motocyklů…</div>
+    <div class="progress-track">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+    <div id="status">Inicializace…</div>
+  </div>
+
+  <canvas class="emscripten" id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+
+  <script>
+    (function () {
+      var canvas = document.getElementById('canvas');
+      var overlay = document.getElementById('loading-overlay');
+      var statusEl = document.getElementById('status');
+      var progressFill = document.getElementById('progress-fill');
+
+      canvas.addEventListener('pointerdown', function () {
+        canvas.focus();
+      });
+
+      window.addEventListener('keydown', function (e) {
+        if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].indexOf(e.code) !== -1) {
+          e.preventDefault();
+        }
+      }, { passive: false });
+
+      window.Module = {
+        canvas: canvas,
+        print: function () {
+          console.log(Array.prototype.slice.call(arguments).join(' '));
+        },
+        printErr: function () {
+          console.error(Array.prototype.slice.call(arguments).join(' '));
+        },
+        setStatus: function (text) {
+          if (!text) {
+            overlay.classList.add('hidden');
+            return;
+          }
+          statusEl.textContent = text;
+          var match = text.match(/([^(]+)\((\d+(\.\d+)?)\/(\d+)\)/);
+          if (match) {
+            var loaded = parseFloat(match[2]);
+            var total = parseFloat(match[4]);
+            if (total > 0) {
+              progressFill.style.width = Math.min(100, Math.round((loaded / total) * 100)) + '%';
+            }
+          }
+        },
+        totalDependencies: 0,
+        monitorRunDependencies: function (left) {
+          this.totalDependencies = Math.max(this.totalDependencies, left);
+          if (left > 0) {
+            var pct = Math.round(((this.totalDependencies - left) / this.totalDependencies) * 100);
+            progressFill.style.width = pct + '%';
+            Module.setStatus('Příprava dat (' + (this.totalDependencies - left) + '/' + this.totalDependencies + ')…');
+          } else {
+            progressFill.style.width = '100%';
+            Module.setStatus('');
+          }
+        },
+        onRuntimeInitialized: function () {
+          overlay.classList.add('hidden');
+          canvas.focus();
+        }
+      };
+    })();
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

@@ -1,0 +1,64 @@
+name: Deploy WebAssembly to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Build Raylib for Web
+        run: |
+          git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git /tmp/raylib
+          make -C /tmp/raylib/src PLATFORM=PLATFORM_WEB -j"$(nproc)"
+
+      - name: Build Motocykly 2000 WebAssembly
+        run: |
+          mkdir -p dist/web
+          RAYLIB_WEB_LIB="$(ls /tmp/raylib/src/libraylib*.a | head -n 1)"
+          em++ src/main.cpp \
+            -o dist/web/index.html \
+            -std=c++17 -O2 -Wall \
+            -DPLATFORM_WEB \
+            -I/tmp/raylib/src \
+            "$RAYLIB_WEB_LIB" \
+            -s USE_GLFW=3 \
+            -s ALLOW_MEMORY_GROWTH=1 \
+            --preload-file data@data \
+            --shell-file web/shell.html
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

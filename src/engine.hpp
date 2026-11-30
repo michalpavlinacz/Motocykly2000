@@ -1,5 +1,19 @@
-#include <filesystem>
+#pragma once
 #include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+#include "raylib.h"
 
 inline std::string ResolveAssetPath(const std::string& filename) {
     namespace fs = std::filesystem;
@@ -24,26 +38,18 @@ inline std::string ResolveAssetPath(const std::string& filename) {
     return filename;
 }
 
-#pragma once
-#include "raylib.h"
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <ctime>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <string>
-#include <vector>
-
 namespace fs = std::filesystem;
 
 constexpr int VIRT_W = 1280;
 constexpr int VIRT_H = 960;
 constexpr int WIN_W  = 1280;
 constexpr int WIN_H  = 960;
+
+#ifdef __EMSCRIPTEN__
+constexpr int AUDIO_BUF_FRAMES = 2048;
+#else
+constexpr int AUDIO_BUF_FRAMES = 1024;
+#endif
 
 constexpr Color UI_BG_DARK    = {22, 25, 32, 255};
 constexpr Color UI_CARD_BG    = {32, 37, 48, 255};
@@ -77,7 +83,7 @@ struct EngineAudio {
 
     void Init() {
         InitAudioDevice();
-        SetAudioStreamBufferSizeDefault(1024);
+        SetAudioStreamBufferSizeDefault(AUDIO_BUF_FRAMES);
         stream = LoadAudioStream(44100, 16, 1);
         PlayAudioStream(stream);
         active = true;
@@ -89,8 +95,8 @@ struct EngineAudio {
         throttleOpen = throttle;
 
         while (IsAudioStreamProcessed(stream)) {
-            short samples[1024];
-            for (int i = 0; i < 1024; ++i) {
+            short samples[AUDIO_BUF_FRAMES];
+            for (int i = 0; i < AUDIO_BUF_FRAMES; ++i) {
                 if (beepTimeLeft > 0.0f && enabled) {
                     beepTimeLeft -= 1.0f / 44100.0f;
                     phase1 += beepHz / 44100.0f;
@@ -112,7 +118,7 @@ struct EngineAudio {
                     samples[i] = static_cast<short>(std::clamp(wave, -1.0f, 1.0f) * 32000.0f);
                 }
             }
-            UpdateAudioStream(stream, samples, 1024);
+            UpdateAudioStream(stream, samples, AUDIO_BUF_FRAMES);
         }
     }
 
@@ -133,8 +139,8 @@ struct EngineAudio {
         else hz = 110.0f;
 
         while (IsAudioStreamProcessed(stream)) {
-            short samples[1024];
-            for (int i = 0; i < 1024; ++i) {
+            short samples[AUDIO_BUF_FRAMES];
+            for (int i = 0; i < AUDIO_BUF_FRAMES; ++i) {
                 if (hz <= 1.0f) {
                     samples[i] = 0;
                 } else {
@@ -143,7 +149,7 @@ struct EngineAudio {
                     samples[i] = (phase1 < 0.5f) ? 9500 : -9500;
                 }
             }
-            UpdateAudioStream(stream, samples, 1024);
+            UpdateAudioStream(stream, samples, AUDIO_BUF_FRAMES);
         }
     }
 
@@ -161,9 +167,6 @@ inline std::string Trim(const std::string& s) {
     size_t end = s.find_last_not_of(" \t\r\n");
     return s.substr(start, end - start + 1);
 }
-
-#include <filesystem>
-
 
 inline std::string ToUpper(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::toupper(c); });
@@ -237,6 +240,22 @@ inline Texture2D LoadTexSprite(const std::string& filename, int width, int heigh
     return tex;
 }
 
+inline int ReadLE32(const unsigned char* p) {
+    return static_cast<int>(
+        static_cast<uint32_t>(p[0]) |
+        (static_cast<uint32_t>(p[1]) << 8) |
+        (static_cast<uint32_t>(p[2]) << 16) |
+        (static_cast<uint32_t>(p[3]) << 24)
+    );
+}
+
+inline short ReadLE16(const unsigned char* p) {
+    return static_cast<short>(
+        static_cast<uint16_t>(p[0]) |
+        (static_cast<uint16_t>(p[1]) << 8)
+    );
+}
+
 inline Texture2D LoadBmp16(const std::string& filename) {
     std::ifstream f(ResolveAssetPath(filename), std::ios::binary);
     if (!f.is_open()) return Texture2D{0};
@@ -245,12 +264,12 @@ inline Texture2D LoadBmp16(const std::string& filename) {
     f.read(reinterpret_cast<char*>(header), 54);
     if (f.gcount() < 54 || header[0] != 'B' || header[1] != 'M') return Texture2D{0};
 
-    int offset = *reinterpret_cast<int*>(&header[10]);
-    int width  = *reinterpret_cast<int*>(&header[18]);
-    int height = *reinterpret_cast<int*>(&header[22]);
-    short bpp  = *reinterpret_cast<short*>(&header[28]);
+    int offset = ReadLE32(&header[10]);
+    int width  = ReadLE32(&header[18]);
+    int height = ReadLE32(&header[22]);
+    short bpp  = ReadLE16(&header[28]);
 
-    if (bpp != 4) return LoadTexture(ResolveFile(filename).c_str());
+    if (bpp != 4) return LoadTexture(ResolveAssetPath(filename).c_str());
 
     unsigned char palbmp[64];
     f.read(reinterpret_cast<char*>(palbmp), 64);
@@ -482,6 +501,7 @@ inline void DrawModernTachometer(int cx, int cy, float radius, float rpm, float 
     DrawCircle(cx, cy, 4.0f, UI_BG_DARK);
 }
 
+#ifndef __EMSCRIPTEN__
 inline void SpravaMotocykluKonzole() {
     std::cout << "\n=== SPRAVA MOTOCYKLU ===\n1) Pridat motocykl\n2) Smazat motocykl\n3) Zpet\nVolba: ";
     int volba = 0;
@@ -551,3 +571,4 @@ inline void SpravaMotocykluKonzole() {
         }
     }
 }
+#endif
