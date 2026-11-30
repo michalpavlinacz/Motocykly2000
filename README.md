@@ -1,5 +1,9 @@
 # Motocykly 2000 – HD Edition
 
+> [!TIP]
+> **Hru je možné spustit přímo v prohlížeči (bez instalace):**  
+> **[https://michalpavlinacz.github.io/Motocykly2000/](https://michalpavlinacz.github.io/Motocykly2000/)**
+
 ![Jízda ve hře](docs/screenshots/motocykly2000.png)
 
 **Motocykly 2000** je motocyklová simulace a katalog skutečných motocyklů. Původní hra vznikla jako středoškolský projekt kolem roku 2000 v jazyce C pro MS-DOS. Po 26 letech byla obnovena v C++17 a Raylibu 5.
