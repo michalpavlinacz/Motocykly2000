@@ -115,6 +115,7 @@ struct AppContext {
 #endif
         SetExitKey(KEY_NULL);
 
+        InitUiFonts();
         audio.Init();
         cam.zoom = 1.0f;
 
@@ -416,25 +417,25 @@ struct AppContext {
                 DrawTexturePro(demoTex, {0, 0, (float)demoTex.width, (float)demoTex.height},
                                {330, 140, 620, 390}, {0, 0}, 0.0f, WHITE);
             }
-            DrawText("Chcete slintat, nebo jezdit?..", 290, 44, 44, UI_ACCENT_2);
-            DrawText("MOTOCYKLY 2000", 300, 610, 76, UI_TEXT_MAIN);
-            DrawText("Kliknete nebo stisknete klavesu", 430, 720, 28, UI_TEXT_MUTED);
+            DrawUiTextCentered("Chcete slintat, nebo jezdit?..", {0, 40, VIRT_W, 50}, 42, UI_ACCENT_2, true);
+            DrawUiTextCentered("MOTOCYKLY 2000", {0, 600, VIRT_W, 84}, 76, UI_TEXT_MAIN, true);
+            DrawUiTextCentered("Klikněte nebo stiskněte klávesu", {0, 712, VIRT_W, 38}, 28, UI_TEXT_MUTED);
         }
         else if (state == AppState::MENU) {
             DrawRectangle(0, 0, VIRT_W, 72, {15, 18, 24, 255});
-            DrawText("MOTOCYKLY 2000 // KATALOG", 32, 22, 28, UI_TEXT_MAIN);
+            DrawUiText("MOTOCYKLY 2000 // KATALOG", 32, 21, 30, UI_TEXT_MAIN, true);
 
             bool hoverHelp = (mx >= 475 && mx <= 545 && my >= 8 && my <= 30);
             DrawRectangleRounded({950, 16, 140, 44}, 0.25f, 6, (hoverHelp || showHelpModal) ? UI_ACCENT_2 : UI_CARD_BG);
-            DrawText("Napoveda", 972, 26, 22, (hoverHelp || showHelpModal) ? UI_BG_DARK : UI_TEXT_MAIN);
+            DrawUiTextCentered("Nápověda", {950, 16, 140, 44}, 22, (hoverHelp || showHelpModal) ? UI_BG_DARK : UI_TEXT_MAIN, true);
 #ifdef __EMSCRIPTEN__
-            DrawText(GetTimeString().c_str(), 1150, 22, 28, UI_TEXT_MUTED);
+            DrawUiText(GetTimeString().c_str(), 1150, 22, 28, UI_TEXT_MUTED);
 #else
-            DrawText(GetTimeString().c_str(), 1110, 22, 28, UI_TEXT_MUTED);
+            DrawUiText(GetTimeString().c_str(), 1110, 22, 28, UI_TEXT_MUTED);
 
             bool hoverClose = (mx >= 605 && mx <= 630 && my >= 8 && my <= 30);
             DrawRectangleRounded({1210, 16, 50, 44}, 0.25f, 6, hoverClose ? UI_ACCENT : UI_CARD_BG);
-            DrawText("X", 1226, 26, 24, UI_TEXT_MAIN);
+            DrawUiTextCentered("X", {1210, 16, 50, 44}, 24, UI_TEXT_MAIN, true);
 #endif
 
             DrawRectangleRounded({28, 84, 372, 848}, 0.05f, 8, UI_CARD_BG);
@@ -445,7 +446,7 @@ struct AppContext {
                 if (isSel) DrawRectangleRounded({40, (float)y, 348, 44}, 0.2f, 6, UI_ACCENT);
                 else if (isHov) DrawRectangleRounded({40, (float)y, 348, 44}, 0.2f, 6, UI_CARD_HOVER);
 
-                DrawText(znacky[i].c_str(), 60, y + 8, 28, isSel ? WHITE : UI_TEXT_MAIN);
+                DrawUiText(znacky[i].c_str(), 60, static_cast<float>(y + 8), 26, isSel ? WHITE : UI_TEXT_MAIN, isSel);
                 y += 48;
             }
 
@@ -455,11 +456,11 @@ struct AppContext {
                 for (const auto& mod : modelyZnacky) {
                     bool isHov = (mx >= 216 && mx <= 418 && my >= (y / 2) && my < (y / 2) + 23);
                     if (isHov) DrawRectangleRounded({432, (float)y, 404, 44}, 0.2f, 6, UI_ACCENT_2);
-                    DrawText(mod.c_str(), 452, y + 8, 28, isHov ? UI_BG_DARK : UI_TEXT_MAIN);
+                    DrawUiText(mod.c_str(), 452, static_cast<float>(y + 8), 26, isHov ? UI_BG_DARK : UI_TEXT_MAIN, isHov);
                     y += 48;
                 }
             } else {
-                DrawText("Vyberte znacku", 520, 470, 28, UI_TEXT_MUTED);
+                DrawUiTextCentered("Vyberte značku", {420, 84, 430, 848}, 28, UI_TEXT_MUTED);
             }
 
             DrawRectangleRounded({870, 84, 380, 440}, 0.05f, 8, UI_CARD_BG);
@@ -469,60 +470,61 @@ struct AppContext {
             }
 
             DrawRectangleRounded({870, 536, 380, 300}, 0.05f, 8, UI_CARD_BG);
-            DrawText("JAK HRA FUNGUJE", 890, 550, 22, UI_ACCENT_2);
-            DrawText("1. Vyber znacku, model a trat", 890, 584, 19, UI_TEXT_MAIN);
-            DrawText("2. LMB = plyn | RMB = brzda", 890, 612, 19, UI_TEXT_MUTED);
-            DrawText("3. Razeni: W/S, sipky nebo", 890, 640, 19, UI_TEXT_MUTED);
-            DrawText("   LMB+RMB nahoru / RMB+LMB dolu", 890, 664, 18, UI_TEXT_MUTED);
-            DrawText("4. Mys vlevo/vpravo: naklon", 890, 692, 19, UI_TEXT_MUTED);
-            DrawText("5. Wheelie: SPACE nebo z N >65%", 890, 720, 19, UI_ACCENT);
-            DrawText("F1: Podrobny navod | M: Zvuk", 890, 796, 19, UI_ACCENT_2);
+            DrawUiText("JAK HRA FUNGUJE", 890, 550, 22, UI_ACCENT_2, true);
+            DrawUiText("1. Vyber značku, model a trať", 890, 584, 20, UI_TEXT_MAIN);
+            DrawUiText("2. LMB = plyn | RMB = brzda", 890, 612, 20, UI_TEXT_MUTED);
+            DrawUiText("3. Řazení: W/S, šipky nebo", 890, 640, 20, UI_TEXT_MUTED);
+            DrawUiText("   LMB+RMB nahoru / RMB+LMB dolů", 890, 666, 19, UI_TEXT_MUTED);
+            DrawUiText("4. Myš vlevo/vpravo: náklon", 890, 694, 20, UI_TEXT_MUTED);
+            DrawUiText("5. Wheelie: SPACE nebo z N >65%", 890, 722, 20, UI_ACCENT);
+            DrawUiText("F1: Podrobný návod | M: Zvuk", 890, 796, 20, UI_ACCENT_2);
 
 #ifdef __EMSCRIPTEN__
             DrawRectangleRounded({870, 850, 380, 70}, 0.2f, 8, UI_CARD_BG);
-            DrawText("WEB EDICE // READ-ONLY", 914, 874, 22, UI_TEXT_MUTED);
+            DrawUiTextCentered("WEB EDICE // JEN PRO ČTENÍ", {870, 850, 380, 70}, 22, UI_TEXT_MUTED, true);
 #else
             bool hoverAdd = (mx >= 435 && mx <= 625 && my >= 425 && my <= 460);
             DrawRectangleRounded({870, 850, 380, 70}, 0.2f, 8, hoverAdd ? UI_ACCENT_2 : UI_CARD_BG);
-            DrawText("Sprava motocyklu", 936, 872, 26, hoverAdd ? UI_BG_DARK : UI_TEXT_MAIN);
+            DrawUiTextCentered("Správa motocyklů", {870, 850, 380, 70}, 26, hoverAdd ? UI_BG_DARK : UI_TEXT_MAIN, true);
 #endif
 
             if (showHelpModal) {
                 DrawRectangle(0, 0, VIRT_W, VIRT_H, {10, 12, 18, 225});
                 DrawRectangleRounded({180, 90, 920, 780}, 0.04f, 10, UI_CARD_BG);
                 DrawRectangleLinesEx({180, 90, 920, 780}, 2.0f, UI_ACCENT_2);
-                DrawText("NAVOD KE HRE // MOTOCYKLY 2000 HD", 220, 120, 32, UI_ACCENT_2);
-                DrawText("KATALOG A VYBER TRATE", 220, 180, 22, UI_ACCENT);
-                DrawText("- V levem sloupci zvolte znacku, v prostrednim konkretni model.", 220, 212, 20, UI_TEXT_MAIN);
-                DrawText("- V detailu motocyklu si muzete prepinat modely i profil trate (< Trat >).", 220, 240, 20, UI_TEXT_MAIN);
-                DrawText("- Kazdy motocykl pouziva realne prevodove pomery a otacky z .dat souboru.", 220, 268, 20, UI_TEXT_MUTED);
-                DrawText("OVLADANI MOTOCYKLU NA TRATI", 220, 322, 22, UI_ACCENT);
-                DrawText("- Leve tlacitko mysi (LMB): Plyn  |  Prave tlacitko mysi (RMB): Brzda", 220, 354, 20, UI_TEXT_MAIN);
-                DrawText("- Razeni nahoru: W, sipka nahoru nebo drzet LMB a kliknout RMB", 220, 382, 20, UI_TEXT_MAIN);
-                DrawText("- Podrazovani: S, sipka dolu nebo drzet RMB a kliknout LMB", 220, 410, 20, UI_TEXT_MAIN);
-                DrawText("- Pohyb mysi vlevo / vpravo: Naklapeni motocyklu do zatacek", 220, 438, 20, UI_TEXT_MAIN);
-                DrawText("JIZDA PO ZADNIM KOLE (WHEELIE)", 220, 492, 22, UI_ACCENT);
-                DrawText("- Klasicky trik: Na neutral (N) vytocit motor nad 65 % a zaradit 1. stupen.", 220, 524, 20, UI_TEXT_MAIN);
-                DrawText("- Za jizdy: Na 1. nebo 2. stupen pod plynem stisknout MEZERNIK (SPACE).", 220, 552, 20, UI_TEXT_MAIN);
-                DrawText("ZATACKY A OSTATNI KLAVESY", 220, 606, 22, UI_ACCENT);
-                DrawText("- V zatackach pusobi odstrediva sila - musite klopit proti smeru zatacky.", 220, 638, 20, UI_TEXT_MAIN);
-                DrawText("- Vyjeti mimo vozovku na travu zpusobi ztratu rychlosti a vibrace.", 220, 666, 20, UI_TEXT_MAIN);
-                DrawText("- Klavesa M: Ztlumit / zapnout retro zvuk  |  ESC: Navrat do katalogu", 220, 694, 20, UI_TEXT_MUTED);
+                DrawUiText("NÁVOD KE HŘE // MOTOCYKLY 2000 HD", 220, 120, 32, UI_ACCENT_2, true);
+                DrawUiText("KATALOG A VÝBĚR TRATĚ", 220, 180, 22, UI_ACCENT, true);
+                DrawUiText("- V levém sloupci zvolte značku, v prostředním konkrétní model.", 220, 212, 20, UI_TEXT_MAIN);
+                DrawUiText("- V detailu motocyklu si můžete přepínat modely i profil tratě (< Trať >).", 220, 240, 20, UI_TEXT_MAIN);
+                DrawUiText("- Každý motocykl používá reálné převodové poměry a otáčky z .dat souboru.", 220, 268, 20, UI_TEXT_MUTED);
+                DrawUiText("OVLÁDÁNÍ MOTOCYKLU NA TRATI", 220, 322, 22, UI_ACCENT, true);
+                DrawUiText("- Levé tlačítko myši (LMB): Plyn  |  Pravé tlačítko myši (RMB): Brzda", 220, 354, 20, UI_TEXT_MAIN);
+                DrawUiText("- Řazení nahoru: W, šipka nahoru nebo držet LMB a kliknout RMB", 220, 382, 20, UI_TEXT_MAIN);
+                DrawUiText("- Podřazování: S, šipka dolů nebo držet RMB a kliknout LMB", 220, 410, 20, UI_TEXT_MAIN);
+                DrawUiText("- Pohyb myši vlevo / vpravo: Naklápění motocyklu do zatáček", 220, 438, 20, UI_TEXT_MAIN);
+                DrawUiText("JÍZDA PO ZADNÍM KOLE (WHEELIE)", 220, 492, 22, UI_ACCENT, true);
+                DrawUiText("- Klasický trik: Na neutrál (N) vytočit motor nad 65 % a zařadit 1. stupeň.", 220, 524, 20, UI_TEXT_MAIN);
+                DrawUiText("- Za jízdy: Na 1. nebo 2. stupeň pod plynem stisknout MEZERNÍK (SPACE).", 220, 552, 20, UI_TEXT_MAIN);
+                DrawUiText("ZATÁČKY A OSTATNÍ KLÁVESY", 220, 606, 22, UI_ACCENT, true);
+                DrawUiText("- V zatáčkách působí odstředivá síla - musíte klopit proti směru zatáčky.", 220, 638, 20, UI_TEXT_MAIN);
+                DrawUiText("- Vyjetí mimo vozovku na trávu způsobí ztrátu rychlosti a vibrace.", 220, 666, 20, UI_TEXT_MAIN);
+                DrawUiText("- Klávesa M: Ztlumit / zapnout retro zvuk  |  ESC: Návrat do katalogu", 220, 694, 20, UI_TEXT_MUTED);
                 DrawRectangleRounded({490, 770, 300, 56}, 0.25f, 8, UI_ACCENT);
-                DrawText("ROZUMIM (ZAVRIT)", 542, 786, 22, WHITE);
+                DrawUiTextCentered("ROZUMÍM (ZAVŘÍT)", {490, 770, 300, 56}, 22, WHITE, true);
             }
         }
         else if (state == AppState::SUBMENU) {
             DrawRectangle(0, 0, VIRT_W, 84, {15, 18, 24, 255});
-            DrawText(TextFormat("%s  %s", currentMoto.znacka.c_str(), currentMoto.model.c_str()), 36, 20, 44, UI_TEXT_MAIN);
-            DrawText("ESC / Prave tlacitko: Zpet", 930, 30, 22, UI_TEXT_MUTED);
+            DrawUiText(TextFormat("%s  %s", currentMoto.znacka.c_str(), currentMoto.model.c_str()), 36, 20, 44, UI_TEXT_MAIN, true);
+            DrawUiText("ESC / Pravé tlačítko: Zpět", 970, 31, 22, UI_TEXT_MUTED);
 
             DrawRectangleRounded({28, 104, 836, 828}, 0.04f, 8, UI_CARD_BG);
-            int y = 128;
+            int y = 126;
             for (const auto& line : currentInfLines) {
                 bool isHeader = (line == ToUpper(line) && line.length() > 3 && line.find(':') == std::string::npos);
-                DrawText(line.c_str(), 52, y, 22, isHeader ? UI_ACCENT_2 : UI_TEXT_MAIN);
-                y += 26;
+                int linesUsed = DrawUiTextWrapped(line, 52.0f, static_cast<float>(y), 788.0f, 22.0f, 25.0f,
+                                                  isHeader ? UI_ACCENT_2 : UI_TEXT_MAIN, isHeader);
+                y += linesUsed * 26;
                 if (y > 900) break;
             }
 
@@ -532,27 +534,27 @@ struct AppContext {
                                {904, 116, 328, 190}, {0, 0}, 0.0f, WHITE);
             }
             DrawRectangleRounded({904, 316, 152, 36}, 0.25f, 6, UI_CARD_HOVER);
-            DrawText("< Model", 936, 324, 20, UI_TEXT_MAIN);
+            DrawUiTextCentered("< Model", {904, 316, 152, 36}, 20, UI_TEXT_MAIN, true);
             DrawRectangleRounded({1080, 316, 152, 36}, 0.25f, 6, UI_CARD_HOVER);
-            DrawText("Model >", 1116, 324, 20, UI_TEXT_MAIN);
+            DrawUiTextCentered("Model >", {1080, 316, 152, 36}, 20, UI_TEXT_MAIN, true);
 
             DrawRectangleRounded({884, 372, 368, 256}, 0.06f, 8, UI_CARD_BG);
             if (!tracks.empty()) {
                 DrawTrackVectorPreview(tracks[selectedTrackIdx], {904, 382, 328, 160});
-                DrawText(tracks[selectedTrackIdx].name.c_str(), 908, 550, 20, UI_ACCENT_2);
+                DrawUiText(tracks[selectedTrackIdx].name.c_str(), 908, 550, 20, UI_ACCENT_2, true);
             }
             DrawRectangleRounded({904, 584, 152, 36}, 0.25f, 6, UI_CARD_HOVER);
-            DrawText("< Trat", 944, 592, 20, UI_TEXT_MAIN);
+            DrawUiTextCentered("< Trať", {904, 584, 152, 36}, 20, UI_TEXT_MAIN, true);
             DrawRectangleRounded({1080, 584, 152, 36}, 0.25f, 6, UI_CARD_HOVER);
-            DrawText("Trat >", 1122, 592, 20, UI_TEXT_MAIN);
+            DrawUiTextCentered("Trať >", {1080, 584, 152, 36}, 20, UI_TEXT_MAIN, true);
 
             DrawRectangleRounded({884, 640, 368, 196}, 0.06f, 8, UI_CARD_BG);
-            DrawText("MAX. RYCHLOST", 908, 652, 18, UI_ACCENT_2);
+            DrawUiText("MAX. RYCHLOST", 908, 652, 18, UI_ACCENT_2, true);
             for (int n = 1; n <= currentMoto.poc_p; ++n) {
                 float vmax = currentMoto.c_ot * currentMoto.konst[n];
                 int barY = 678 + (n - 1) * 25;
-                DrawText(TextFormat("%d. st.", n), 908, barY, 18, UI_TEXT_MAIN);
-                DrawText(TextFormat("%.0f km/h", vmax), 1140, barY, 18, UI_TEXT_MAIN);
+                DrawUiText(TextFormat("%d. st.", n), 908, static_cast<float>(barY), 18, UI_TEXT_MAIN);
+                DrawUiText(TextFormat("%.0f km/h", vmax), 1140, static_cast<float>(barY), 18, UI_TEXT_MAIN);
                 DrawRectangleRounded({985, (float)barY + 5, 140, 8}, 0.5f, 4, UI_BG_DARK);
                 float fillW = std::clamp((vmax / 320.0f) * 140.0f, 10.0f, 140.0f);
                 DrawRectangleRounded({985, (float)barY + 5, fillW, 8}, 0.5f, 4, UI_ACCENT);
@@ -560,7 +562,7 @@ struct AppContext {
 
             bool hoverStart = (mx >= 442 && mx <= 626 && my >= 425 && my <= 465);
             DrawRectangleRounded({884, 850, 368, 80}, 0.2f, 8, hoverStart ? Color{255, 75, 90, 255} : UI_ACCENT);
-            DrawText("VYRAZIT NA TRAT", 932, 876, 28, WHITE);
+            DrawUiTextCentered("VYRAZIT NA TRAŤ", {884, 850, 368, 80}, 28, WHITE, true);
         }
         else if (state == AppState::SCREENSAVER) {
             DrawRectangle(0, 0, VIRT_W, VIRT_H, {10, 12, 18, 255});
@@ -568,7 +570,7 @@ struct AppContext {
                 DrawLineEx({spPoints[i * 2].x, spPoints[i * 2].y},
                            {spPoints[i * 2 + 1].x, spPoints[i * 2 + 1].y}, 4.0f, spColors[i]);
             }
-            DrawText(GetTimeString().c_str(), 24, 20, 32, UI_TEXT_MUTED);
+            DrawUiText(GetTimeString().c_str(), 24, 20, 32, UI_TEXT_MUTED);
         }
         else if (state == AppState::RACE) {
             int poloha = std::clamp(static_cast<int>(mx / 92.0f), 0, 6);
@@ -686,10 +688,10 @@ struct AppContext {
 
             DrawRectangleRounded({24, 20, 340, 134}, 0.2f, 8, {15, 18, 24, 190});
             int elapsed = static_cast<int>(GetTime() - raceStartTime);
-            DrawText(TextFormat("CAS:   %02d:%02d   |  KOLO %d", elapsed / 60, elapsed % 60, currentLap), 44, 32, 20, UI_TEXT_MAIN);
-            DrawText(TextFormat("TRASA: %.2f km (%.0f%%)", km, lapProgress * 100.0f), 44, 60, 20, UI_ACCENT_2);
+            DrawUiText(TextFormat("ČAS:   %02d:%02d   |  KOLO %d", elapsed / 60, elapsed % 60, currentLap), 44, 32, 20, UI_TEXT_MAIN, true);
+            DrawUiText(TextFormat("TRASA: %.2f km (%.0f%%)", km, lapProgress * 100.0f), 44, 60, 20, UI_ACCENT_2);
             if (!tracks.empty()) {
-                DrawText(tracks[selectedTrackIdx].name.c_str(), 44, 88, 18, UI_TEXT_MUTED);
+                DrawUiText(tracks[selectedTrackIdx].name.c_str(), 44, 88, 18, UI_TEXT_MUTED);
             }
             DrawRectangleRounded({44, 118, 290, 12}, 0.5f, 4, UI_CARD_BG);
             DrawRectangleRounded({44, 118, std::max(8.0f, 290.0f * lapProgress), 12}, 0.5f, 4, UI_ACCENT);
@@ -699,12 +701,12 @@ struct AppContext {
                 Color bannerCol = isSharp ? Color{230, 57, 70, 235} : Color{245, 158, 11, 225};
                 DrawRectangleRounded({500, 20, 280, 46}, 0.3f, 8, bannerCol);
                 const char* txt = (currentCurve < 0)
-                    ? (isSharp ? "<<< OSTRA LEVA!" : "<<< ZATACKA VLEVO")
-                    : (isSharp ? "OSTRA PRAVA! >>>" : "ZATACKA VPRAVO >>>");
-                DrawText(txt, 524, 32, 22, isSharp ? WHITE : UI_BG_DARK);
+                    ? (isSharp ? "<<< OSTRÁ LEVÁ!" : "<<< ZATÁČKA VLEVO")
+                    : (isSharp ? "OSTRÁ PRAVÁ! >>>" : "ZATÁČKA VPRAVO >>>");
+                DrawUiTextCentered(txt, {500, 20, 280, 46}, 22, isSharp ? WHITE : UI_BG_DARK, true);
             } else if (wheelie) {
                 DrawRectangleRounded({540, 20, 200, 44}, 0.3f, 8, UI_ACCENT);
-                DrawText("WHEELIE!", 585, 30, 24, WHITE);
+                DrawUiTextCentered("WHEELIE!", {540, 20, 200, 44}, 24, WHITE, true);
             }
 
             DrawRectangleRounded({560, 684, 160, 16}, 0.5f, 6, {15, 18, 24, 180});
@@ -717,21 +719,21 @@ struct AppContext {
             DrawModernTachometer(190, 840, 96.0f, otacky, static_cast<float>(currentMoto.c_ot), static_cast<float>(currentMoto.max_ot));
 
             DrawRectangleRounded({350, 748, 440, 184}, 0.12f, 8, UI_CARD_BG);
-            DrawText(TextFormat("%3d", static_cast<int>(rychlost)), 384, 772, 88, UI_TEXT_MAIN);
-            DrawText("km/h", 556, 824, 28, UI_TEXT_MUTED);
-            DrawText(TextFormat("%5d RPM", static_cast<int>(otacky)), 388, 880, 28, UI_ACCENT_2);
+            DrawUiText(TextFormat("%3d", static_cast<int>(rychlost)), 384, 770, 88, UI_TEXT_MAIN, true);
+            DrawUiText("km/h", 556, 824, 28, UI_TEXT_MUTED);
+            DrawUiText(TextFormat("%5d RPM", static_cast<int>(otacky)), 388, 880, 28, UI_ACCENT_2, true);
 
             Color gearBg = (stupen == 0) ? Color{34, 197, 94, 255} : UI_ACCENT;
             DrawRectangleRounded({670, 772, 92, 132}, 0.2f, 8, gearBg);
             const char* gearStr = (stupen == 0) ? "N" : TextFormat("%d", stupen);
-            DrawText(gearStr, 700, 808, 64, WHITE);
+            DrawUiTextCentered(gearStr, {670, 772, 92, 132}, 64, WHITE, true);
 
             DrawRectangleRounded({820, 748, 432, 184}, 0.12f, 8, UI_CARD_BG);
-            DrawText(TextFormat("%s %s", currentMoto.znacka.c_str(), currentMoto.model.c_str()), 844, 768, 28, UI_TEXT_MAIN);
-            DrawText("LMB: Plyn  |  RMB: Brzda", 844, 816, 22, UI_TEXT_MUTED);
-            DrawText("W/S: Razeni | SPACE: Na zadni", 844, 848, 22, UI_TEXT_MUTED);
-            DrawText(soundMuted ? "Zvuk: VYPNUTO (M)" : "Zvuk: ZAPNUTO (M)", 844, 888, 22,
-                     soundMuted ? UI_ACCENT : Color{74, 222, 128, 255});
+            DrawUiText(TextFormat("%s %s", currentMoto.znacka.c_str(), currentMoto.model.c_str()), 844, 768, 28, UI_TEXT_MAIN, true);
+            DrawUiText("LMB: Plyn  |  RMB: Brzda", 844, 816, 22, UI_TEXT_MUTED);
+            DrawUiText("W/S: Řazení | SPACE: Na zadní", 844, 848, 22, UI_TEXT_MUTED);
+            DrawUiText(soundMuted ? "Zvuk: VYPNUTO (M)" : "Zvuk: ZAPNUTO (M)", 844, 888, 22,
+                       soundMuted ? UI_ACCENT : Color{74, 222, 128, 255}, true);
         }
 
         EndMode2D();
@@ -744,6 +746,7 @@ struct AppContext {
         SafeUnloadTexture(subMotoTex);
         raceSprites.Unload();
         audio.Close();
+        UnloadUiFonts();
         CloseWindow();
     }
 };

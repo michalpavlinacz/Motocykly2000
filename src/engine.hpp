@@ -22,7 +22,7 @@ inline std::string ResolveAssetPath(const std::string& filename) {
     if (fs::exists(filename, ec)) return filename;
     std::string targetLower = filename;
     for (char& c : targetLower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    const char* dirs[] = {".", "data/katalog", "data/motocykly", "data/grafika", "data/trate", "data"};
+    const char* dirs[] = {".", "data/katalog", "data/motocykly", "data/grafika", "data/trate", "data/fonts", "data"};
     for (const char* d : dirs) {
         if (!fs::exists(d, ec)) continue;
         std::string direct = std::string(d) + "/" + filename;
@@ -58,6 +58,99 @@ constexpr Color UI_ACCENT     = {230, 57, 70, 255};
 constexpr Color UI_ACCENT_2   = {56, 189, 248, 255};
 constexpr Color UI_TEXT_MAIN  = {241, 245, 249, 255};
 constexpr Color UI_TEXT_MUTED = {148, 163, 184, 255};
+
+inline Font g_fontUI{};
+inline Font g_fontBold{};
+inline bool g_hasCustomFonts = false;
+
+inline void InitUiFonts() {
+    std::vector<int> codepoints;
+    codepoints.reserve(352);
+    for (int cp = 0x0020; cp <= 0x017F; ++cp) codepoints.push_back(cp);
+
+    std::string medPath = ResolveAssetPath("Barlow-Medium.ttf");
+    std::string boldPath = ResolveAssetPath("Barlow-Bold.ttf");
+
+    if (fs::exists(medPath)) {
+        g_fontUI = LoadFontEx(medPath.c_str(), 32, codepoints.data(), static_cast<int>(codepoints.size()));
+        if (g_fontUI.texture.id > 0) SetTextureFilter(g_fontUI.texture, TEXTURE_FILTER_BILINEAR);
+    }
+    if (fs::exists(boldPath)) {
+        g_fontBold = LoadFontEx(boldPath.c_str(), 64, codepoints.data(), static_cast<int>(codepoints.size()));
+        if (g_fontBold.texture.id > 0) SetTextureFilter(g_fontBold.texture, TEXTURE_FILTER_BILINEAR);
+    }
+
+    if (g_fontUI.texture.id == 0) g_fontUI = GetFontDefault();
+    if (g_fontBold.texture.id == 0) g_fontBold = g_fontUI;
+    g_hasCustomFonts = (g_fontUI.texture.id != GetFontDefault().texture.id);
+}
+
+inline void UnloadUiFonts() {
+    if (g_fontBold.texture.id > 0 && g_fontBold.texture.id != g_fontUI.texture.id &&
+        g_fontBold.texture.id != GetFontDefault().texture.id) {
+        UnloadFont(g_fontBold);
+    }
+    if (g_fontUI.texture.id > 0 && g_fontUI.texture.id != GetFontDefault().texture.id) {
+        UnloadFont(g_fontUI);
+    }
+    g_fontUI = Font{};
+    g_fontBold = Font{};
+    g_hasCustomFonts = false;
+}
+
+inline const Font& PickUiFont(bool bold) {
+    return bold ? g_fontBold : g_fontUI;
+}
+
+inline float UiFontSpacing(float fontSize) {
+    return g_hasCustomFonts ? 0.5f : std::max(1.0f, fontSize / 10.0f);
+}
+
+inline void DrawUiText(const char* text, float x, float y, float fontSize, Color color, bool bold = false) {
+    const Font& f = PickUiFont(bold);
+    DrawTextEx(f, text, {x, y}, fontSize, UiFontSpacing(fontSize), color);
+}
+
+inline Vector2 MeasureUiText(const char* text, float fontSize, bool bold = false) {
+    const Font& f = PickUiFont(bold);
+    return MeasureTextEx(f, text, fontSize, UiFontSpacing(fontSize));
+}
+
+inline void DrawUiTextCentered(const char* text, Rectangle box, float fontSize, Color color, bool bold = false) {
+    Vector2 sz = MeasureUiText(text, fontSize, bold);
+    float x = box.x + (box.width - sz.x) * 0.5f;
+    float y = box.y + (box.height - sz.y) * 0.5f;
+    DrawUiText(text, x, y, fontSize, color, bold);
+}
+
+inline int DrawUiTextWrapped(const std::string& text, float x, float y, float maxWidth, float fontSize, float lineStep, Color color, bool bold = false) {
+    if (MeasureUiText(text.c_str(), fontSize, bold).x <= maxWidth) {
+        DrawUiText(text.c_str(), x, y, fontSize, color, bold);
+        return 1;
+    }
+    std::string current;
+    size_t pos = 0;
+    int linesDrawn = 0;
+    while (pos < text.size()) {
+        size_t nextSpace = text.find(' ', pos);
+        std::string word = (nextSpace == std::string::npos) ? text.substr(pos) : text.substr(pos, nextSpace - pos);
+        std::string cand = current.empty() ? word : (current + " " + word);
+        if (!current.empty() && MeasureUiText(cand.c_str(), fontSize, bold).x > maxWidth) {
+            DrawUiText(current.c_str(), x, y + linesDrawn * lineStep, fontSize, color, bold);
+            linesDrawn++;
+            current = word;
+        } else {
+            current = cand;
+        }
+        if (nextSpace == std::string::npos) break;
+        pos = nextSpace + 1;
+    }
+    if (!current.empty()) {
+        DrawUiText(current.c_str(), x, y + linesDrawn * lineStep, fontSize, color, bold);
+        linesDrawn++;
+    }
+    return linesDrawn;
+}
 
 inline std::array<Color, 16> g_palette = {{
     {0, 0, 0, 255},       {0, 0, 128, 255},     {0, 128, 0, 255},     {0, 128, 128, 255},
@@ -184,6 +277,68 @@ inline std::string ResolveFile(const std::string& filename) {
     return filename;
 }
 
+inline bool IsValidUtf8(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c <= 0x7F) {
+            ++i;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < s.size() &&
+                   (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80) {
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size() &&
+                   (static_cast<unsigned char>(s[i + 1]) & 0xC0) == 0x80 &&
+                   (static_cast<unsigned char>(s[i + 2]) & 0xC0) == 0x80) {
+            i += 3;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline std::string EnsureUtf8FromCp1250(const std::string& s) {
+    if (IsValidUtf8(s)) return s;
+    static constexpr uint16_t kCp1250[128] = {
+        0x20AC, 0x003F, 0x201A, 0x003F, 0x201E, 0x2026, 0x2020, 0x2021,
+        0x003F, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
+        0x003F, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+        0x003F, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
+        0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7,
+        0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+        0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7,
+        0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C,
+        0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
+        0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E,
+        0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7,
+        0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+        0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7,
+        0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F,
+        0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
+        0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9
+    };
+    std::string out;
+    out.reserve(s.size() * 2);
+    for (unsigned char c : s) {
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+        } else {
+            uint16_t cp = kCp1250[c - 0x80];
+            if (cp < 0x80) {
+                out.push_back(static_cast<char>(cp));
+            } else if (cp < 0x800) {
+                out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            } else {
+                out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+            }
+        }
+    }
+    return out;
+}
+
 inline std::vector<std::string> ReadLines(const std::string& filename) {
     std::vector<std::string> lines;
     std::ifstream file(ResolveAssetPath(filename));
@@ -191,7 +346,7 @@ inline std::vector<std::string> ReadLines(const std::string& filename) {
     std::string line;
     while (std::getline(file, line)) {
         std::string trimmed = Trim(line);
-        if (!trimmed.empty()) lines.push_back(trimmed);
+        if (!trimmed.empty()) lines.push_back(EnsureUtf8FromCp1250(trimmed));
     }
     return lines;
 }
@@ -352,7 +507,7 @@ struct TrackInfo {
 
 inline std::vector<TrackInfo> DiscoverTracks() {
     std::vector<TrackInfo> list;
-    const char* defaultNames[3] = {"Rovinka (Top speed)", "Okreska (zatacky)", "Horske serpentiny"};
+    const char* defaultNames[3] = {"Rovinka (Top speed)", "Okreska (zatáčky)", "Horské serpentiny"};
     for (int i = 0; i < 32; ++i) {
         std::string bmp = std::to_string(i) + ".bmp";
         std::string resolved = ResolveAssetPath(bmp);
@@ -360,7 +515,7 @@ inline std::vector<TrackInfo> DiscoverTracks() {
         if (!exists && i >= 3) break;
         TrackInfo t;
         t.bmpFile = bmp;
-        t.name = (i < 3) ? defaultNames[i] : ("Trat #" + std::to_string(i));
+        t.name = (i < 3) ? defaultNames[i] : ("Trať #" + std::to_string(i));
         if (i % 3 == 0) {
             t.segments = {{4.0f, 0.0f}};
         } else if (i % 3 == 1) {
@@ -417,7 +572,7 @@ inline void DrawTrackVectorPreview(const TrackInfo& track, Rectangle box) {
     Vector2 st = {cx + (pts[0].x - midX) * scale, cy + (pts[0].y - midY) * scale};
     DrawCircleV(st, 6.5f, UI_ACCENT);
     DrawCircleLines(static_cast<int>(st.x), static_cast<int>(st.y), 7.5f, WHITE);
-    DrawText(TextFormat("Delka: %.2f km  |  Zatacek: %d", totalKm, turns), static_cast<int>(box.x + 14), static_cast<int>(box.y + box.height - 22), 16, UI_TEXT_MUTED);
+    DrawUiText(TextFormat("Délka: %.2f km  |  Zatáček: %d", totalKm, turns), box.x + 14, box.y + box.height - 23, 16, UI_TEXT_MUTED);
 }
 
 struct CategorySprites {
@@ -486,9 +641,11 @@ inline void DrawModernTachometer(int cx, int cy, float radius, float rpm, float 
         );
         if (k % 2 == 0 || k == maxK) {
             float txtR = radius - 26.0f;
-            int tx = static_cast<int>(cx + std::cos(ang) * txtR) - 6;
-            int ty = static_cast<int>(cy + std::sin(ang) * txtR) - 7;
-            DrawText(TextFormat("%d", k), tx, ty, 14, tickCol);
+            const char* lbl = TextFormat("%d", k);
+            Vector2 lsz = MeasureUiText(lbl, 15, true);
+            float tx = cx + std::cos(ang) * txtR - lsz.x * 0.5f;
+            float ty = cy + std::sin(ang) * txtR - lsz.y * 0.5f;
+            DrawUiText(lbl, tx, ty, 15, tickCol, true);
         }
     }
 
