@@ -168,10 +168,26 @@ struct EngineAudio {
     bool active = false;
     float beepHz = 0.0f;
     float beepTimeLeft = 0.0f;
+    float breakdownTimeLeft = 0.0f;
+    float breakdownTotal = 1.6f;
+    float breakdownPhase = 0.0f;
+    uint32_t noiseState = 0x12345678u;
 
     void Beep(float hz, float duration = 0.045f) {
         beepHz = hz;
         beepTimeLeft = duration;
+    }
+
+    void TriggerBreakdown() {
+        breakdownTimeLeft = breakdownTotal;
+        breakdownPhase = 0.0f;
+    }
+
+    float NextNoise() {
+        noiseState ^= noiseState << 13;
+        noiseState ^= noiseState >> 17;
+        noiseState ^= noiseState << 5;
+        return (static_cast<int32_t>(noiseState) / 2147483648.0f);
     }
 
     void Init() {
@@ -190,7 +206,19 @@ struct EngineAudio {
         while (IsAudioStreamProcessed(stream)) {
             short samples[AUDIO_BUF_FRAMES];
             for (int i = 0; i < AUDIO_BUF_FRAMES; ++i) {
-                if (beepTimeLeft > 0.0f && enabled) {
+                if (breakdownTimeLeft > 0.0f && enabled) {
+                    float progress = 1.0f - (breakdownTimeLeft / breakdownTotal);
+                    breakdownTimeLeft -= 1.0f / 44100.0f;
+                    float freq = 140.0f * (1.0f - progress * 0.78f);
+                    breakdownPhase += freq / 44100.0f;
+                    if (breakdownPhase >= 1.0f) breakdownPhase -= 1.0f;
+
+                    float clunk = (breakdownPhase < 0.5f ? 1.0f : -1.0f) * std::max(0.0f, 1.0f - progress * 2.2f);
+                    float hiss = NextNoise() * (progress < 0.18f ? 0.85f : 0.45f * (1.0f - progress));
+                    float sputter = (std::sin(progress * 45.0f) > 0.0f || progress < 0.25f) ? 1.0f : 0.25f;
+                    float wave = (clunk * 0.45f + hiss * 0.55f) * sputter * 0.75f;
+                    samples[i] = static_cast<short>(std::clamp(wave, -1.0f, 1.0f) * 32000.0f);
+                } else if (beepTimeLeft > 0.0f && enabled) {
                     beepTimeLeft -= 1.0f / 44100.0f;
                     phase1 += beepHz / 44100.0f;
                     if (phase1 >= 1.0f) phase1 -= 1.0f;

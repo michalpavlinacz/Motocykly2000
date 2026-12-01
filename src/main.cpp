@@ -51,6 +51,15 @@ struct AppContext {
     bool soundMuted      = false;
     bool showHelpModal   = false;
 
+    struct SmokeParticle {
+        float x, y, vx, vy, radius, life, maxLife;
+        Color col;
+    };
+    std::vector<SmokeParticle> smokeParticles;
+    float neutralMaxRpmTimer = 0.0f;
+    float smokeSpawnTimer    = 0.0f;
+    bool engineDestroyed     = false;
+
     void EnterMenu() {
         znacky = ReadLines("znacky.ini");
         selectedBrandIdx = -1;
@@ -87,6 +96,11 @@ struct AppContext {
         currentCurve = 0.0f;
         horizonPan   = 0.0f;
         speedNeutral = 0.0f;
+        neutralMaxRpmTimer = 0.0f;
+        smokeSpawnTimer    = 0.0f;
+        engineDestroyed    = false;
+        smokeParticles.clear();
+        audio.breakdownTimeLeft = 0.0f;
         raceStartTime = GetTime();
         state = AppState::RACE;
     }
@@ -280,9 +294,13 @@ struct AppContext {
         }
         else if (state == AppState::RACE) {
             if (IsKeyPressed(KEY_ESCAPE)) {
+                audio.breakdownTimeLeft = 0.0f;
                 audio.Update(0.0f, false, false);
                 raceSprites.Unload();
                 EnterSubmenu(currentMoto.fileStem + ".dat");
+            }
+            if (engineDestroyed && IsKeyPressed(KEY_R)) {
+                EnterRace();
             }
 
             bool lmb = IsMouseButtonDown(MOUSE_LEFT_BUTTON);
@@ -295,7 +313,7 @@ struct AppContext {
             bool shiftUp   = (lmb && rmbPressed) || IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W);
             bool shiftDown = (rmb && lmbPressed) || IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S);
 
-            if (stupen == 0 && shiftUp && otacky > currentMoto.c_ot * 0.65f) {
+            if (!engineDestroyed && stupen == 0 && shiftUp && otacky > currentMoto.c_ot * 0.65f) {
                 wheelie = true;
                 otacky = currentMoto.c_ot * 0.80f;
             }
@@ -304,7 +322,7 @@ struct AppContext {
             if (shiftDown) stupen--;
             stupen = std::clamp(stupen, 0, currentMoto.poc_p);
 
-            bool gasOn = lmb && (!rmb || wheelie);
+            bool gasOn = !engineDestroyed && lmb && (!rmb || wheelie);
             if (gasOn) {
                 if (stupen == 0) {
                     otacky += 2.0f * plus_ot;
@@ -315,6 +333,8 @@ struct AppContext {
                     else if (otacky < currentMoto.c_ot * 0.875f) otacky += plus_ot * 1.4f / (stupen + 1);
                     else otacky += plus_ot * 0.6f / (stupen + 1);
                 }
+            } else if (engineDestroyed) {
+                otacky -= std::max(250.0f, static_cast<float>(currentMoto.max_ot) * 1.8f) * dt;
             } else {
                 otacky -= 6.0f * 0.45f * dt60;
             }
@@ -332,24 +352,99 @@ struct AppContext {
                 }
             }
 
-            if (stupen == 0) {
-                float idleRpm = currentMoto.c_ot / 11.1f;
-                if (otacky <= idleRpm) otacky = idleRpm;
-                else if (!lmb) otacky -= 2.0f * plus_ot;
+            float maxNeutralRpm = static_cast<float>(std::max(currentMoto.max_ot, currentMoto.c_ot));
 
-                if (rmb) speedNeutral -= 2.5f * dt60;
-                speedNeutral = std::max(0.0f, speedNeutral - 0.5f * dt60);
-                rychlost = speedNeutral;
+            if (stupen == 0) {
+                if (engineDestroyed) {
+                    otacky = std::max(0.0f, otacky);
+                    if (rmb) speedNeutral -= 2.5f * dt60;
+                    speedNeutral = std::max(0.0f, speedNeutral - 0.6f * dt60);
+                    rychlost = speedNeutral;
+                } else {
+                    float idleRpm = currentMoto.c_ot / 11.1f;
+                    if (otacky <= idleRpm) otacky = idleRpm;
+                    else if (!lmb) otacky -= 2.0f * plus_ot;
+                    otacky = std::clamp(otacky, idleRpm, maxNeutralRpm);
+
+                    if (rmb) speedNeutral -= 2.5f * dt60;
+                    speedNeutral = std::max(0.0f, speedNeutral - 0.5f * dt60);
+                    rychlost = speedNeutral;
+                }
             } else {
-                otacky = std::clamp(otacky, 0.0f, static_cast<float>(currentMoto.c_ot));
-                rychlost = otacky * currentMoto.konst[stupen];
-                if (bstupen == 0 && stupen == 1 && rychlost < 10.0f) {
-                    rychlost = 10.0f;
-                    otacky = rychlost / currentMoto.konst[1];
+                if (engineDestroyed) {
+                    rychlost = std::max(0.0f, rychlost - (rmb ? 2.0f : 0.45f) * dt60);
+                    otacky = (currentMoto.konst[stupen] > 0.0f) ? (rychlost / currentMoto.konst[stupen]) : 0.0f;
+                } else {
+                    otacky = std::clamp(otacky, 0.0f, static_cast<float>(currentMoto.c_ot));
+                    rychlost = otacky * currentMoto.konst[stupen];
+                    if (bstupen == 0 && stupen == 1 && rychlost < 10.0f) {
+                        rychlost = 10.0f;
+                        otacky = rychlost / currentMoto.konst[1];
+                    }
                 }
             }
 
-            if (IsKeyPressed(KEY_SPACE) && (stupen == 1 || stupen == 2) && lmb && otacky > currentMoto.c_ot * 0.30f) {
+            auto spawnSmoke = [&](float ox, float oy, Color c, float baseRad, float lifeMax, float vxSpread, float vyMin, float vyMax) {
+                if (smokeParticles.size() >= 110) return;
+                SmokeParticle sp{};
+                sp.x = ox + static_cast<float>(GetRandomValue(-14, 14));
+                sp.y = oy + static_cast<float>(GetRandomValue(-8, 8));
+                sp.vx = static_cast<float>(GetRandomValue(static_cast<int>(-vxSpread), static_cast<int>(vxSpread))) - currentCurve * 25.0f;
+                sp.vy = -static_cast<float>(GetRandomValue(static_cast<int>(vyMin), static_cast<int>(vyMax)));
+                sp.radius = baseRad + static_cast<float>(GetRandomValue(0, 6));
+                sp.life = 0.0f;
+                sp.maxLife = lifeMax;
+                sp.col = c;
+                smokeParticles.push_back(sp);
+            };
+
+            float engX = 640.0f + pm * 2.0f;
+            float engY = 538.0f;
+
+            if (!engineDestroyed && stupen == 0 && lmb && otacky >= maxNeutralRpm * 0.99f) {
+                neutralMaxRpmTimer += dt;
+                if (neutralMaxRpmTimer >= 10.0f) {
+                    engineDestroyed = true;
+                    wheelie = false;
+                    audio.TriggerBreakdown();
+                    for (int i = 0; i < 22; ++i) {
+                        Color puff = (i < 6) ? Color{251, 146, 60, 220} : Color{75, 85, 99, 210};
+                        spawnSmoke(engX, engY, puff, 12.0f, 1.4f + (i % 5) * 0.25f, 85.0f, 65.0f, 165.0f);
+                    }
+                }
+            } else if (!engineDestroyed) {
+                neutralMaxRpmTimer = std::max(0.0f, neutralMaxRpmTimer - dt * 1.5f);
+            }
+
+            if (engineDestroyed) {
+                smokeSpawnTimer += dt;
+                if (smokeSpawnTimer >= 0.055f) {
+                    smokeSpawnTimer = 0.0f;
+                    Color soot = (GetRandomValue(0, 2) == 0) ? Color{55, 65, 81, 195} : Color{100, 116, 139, 185};
+                    spawnSmoke(engX, engY, soot, 10.0f, 1.8f, 35.0f, 55.0f, 105.0f);
+                }
+            } else if (neutralMaxRpmTimer >= 4.0f) {
+                smokeSpawnTimer += dt;
+                if (smokeSpawnTimer >= 0.14f) {
+                    smokeSpawnTimer = 0.0f;
+                    spawnSmoke(engX, engY, {203, 213, 225, 130}, 7.0f, 1.0f, 22.0f, 45.0f, 80.0f);
+                }
+            }
+
+            for (size_t i = 0; i < smokeParticles.size();) {
+                smokeParticles[i].x += smokeParticles[i].vx * dt;
+                smokeParticles[i].y += smokeParticles[i].vy * dt;
+                smokeParticles[i].radius += 16.0f * dt;
+                smokeParticles[i].life += dt;
+                if (smokeParticles[i].life >= smokeParticles[i].maxLife) {
+                    smokeParticles[i] = smokeParticles.back();
+                    smokeParticles.pop_back();
+                } else {
+                    ++i;
+                }
+            }
+
+            if (!engineDestroyed && IsKeyPressed(KEY_SPACE) && (stupen == 1 || stupen == 2) && lmb && otacky > currentMoto.c_ot * 0.30f) {
                 wheelie = true;
             }
 
@@ -675,6 +770,13 @@ struct AppContext {
                 DrawMotoScaled(raceSprites.lean[poloha], raceSprites.leanOffX, raceSprites.leanOffY, vibX, vibY);
             }
 
+            for (const auto& sp : smokeParticles) {
+                float t = std::clamp(1.0f - (sp.life / sp.maxLife), 0.0f, 1.0f);
+                Color c = sp.col;
+                c.a = static_cast<unsigned char>(sp.col.a * t);
+                DrawCircleV({sp.x, sp.y}, sp.radius, c);
+            }
+
             int currentLap = 1;
             float lapProgress = 0.0f;
             if (!tracks.empty()) {
@@ -696,7 +798,14 @@ struct AppContext {
             DrawRectangleRounded({44, 118, 290, 12}, 0.5f, 4, UI_CARD_BG);
             DrawRectangleRounded({44, 118, std::max(8.0f, 290.0f * lapProgress), 12}, 0.5f, 4, UI_ACCENT);
 
-            if (std::abs(currentCurve) > 0.30f) {
+            if (engineDestroyed) {
+                DrawRectangleRounded({440, 20, 400, 48}, 0.3f, 8, {230, 57, 70, 240});
+                DrawUiTextCentered("MOTOR ZNIČEN! (R = Restart)", {440, 20, 400, 48}, 24, WHITE, true);
+            } else if (neutralMaxRpmTimer >= 3.0f) {
+                DrawRectangleRounded({450, 20, 380, 46}, 0.3f, 8, {245, 158, 11, 235});
+                DrawUiTextCentered(TextFormat("PŘEHŘÁTÍ MOTORU! %.1f / 10 s", neutralMaxRpmTimer),
+                                   {450, 20, 380, 46}, 21, UI_BG_DARK, true);
+            } else if (std::abs(currentCurve) > 0.30f) {
                 bool isSharp = std::abs(currentCurve) > 0.70f;
                 Color bannerCol = isSharp ? Color{230, 57, 70, 235} : Color{245, 158, 11, 225};
                 DrawRectangleRounded({500, 20, 280, 46}, 0.3f, 8, bannerCol);
@@ -730,8 +839,13 @@ struct AppContext {
 
             DrawRectangleRounded({820, 748, 432, 184}, 0.12f, 8, UI_CARD_BG);
             DrawUiText(TextFormat("%s %s", currentMoto.znacka.c_str(), currentMoto.model.c_str()), 844, 768, 28, UI_TEXT_MAIN, true);
-            DrawUiText("LMB: Plyn  |  RMB: Brzda", 844, 816, 22, UI_TEXT_MUTED);
-            DrawUiText("W/S: Řazení | SPACE: Na zadní", 844, 848, 22, UI_TEXT_MUTED);
+            if (engineDestroyed) {
+                DrawUiText("Stav: MOTOR ZNIČEN", 844, 816, 22, UI_ACCENT, true);
+                DrawUiText("R: Restart | ESC: Zpět do menu", 844, 848, 22, UI_TEXT_MUTED);
+            } else {
+                DrawUiText("LMB: Plyn  |  RMB: Brzda", 844, 816, 22, UI_TEXT_MUTED);
+                DrawUiText("W/S: Řazení | SPACE: Na zadní", 844, 848, 22, UI_TEXT_MUTED);
+            }
             DrawUiText(soundMuted ? "Zvuk: VYPNUTO (M)" : "Zvuk: ZAPNUTO (M)", 844, 888, 22,
                        soundMuted ? UI_ACCENT : Color{74, 222, 128, 255}, true);
         }
