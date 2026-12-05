@@ -81,6 +81,7 @@ Ukazatel vzdálenosti, číslo kola a jeho postup vycházejí z délky zvolenéh
 ## Podporované platformy
 
 - **Windows 10 / 11 (64bit):** nativní desktopové sestavení včetně konzolové správy katalogu.
+- **Linux:** hru lze spustit v prohlížeči pomocí webové verze; nativní linuxové sestavení projekt neposkytuje.
 - **Web (WebAssembly / Emscripten):** běží přímo v prohlížeči (Canvas + WebGL + WebAudio) s předbalenými daty katalogu; správa katalogu a tlačítko ukončení aplikace jsou ve webové verzi vypnuty (katalog je pouze ke čtení). Nasazení na GitHub Pages zajišťuje workflow [.github/workflows/pages.yml](.github/workflows/pages.yml).
 
 ### Omezení a chování webové verze
@@ -139,6 +140,48 @@ python -m http.server 8000 -d dist/web
 ```
 
 a otevřete `http://localhost:8000` (WebAssembly nelze otevírat přímo přes `file://`).
+
+### Linux (lokální webová verze)
+
+Hra na Linuxu běží v prohlížeči jako WebAssembly. Potřebujete `git`, `make`, Python 3 a Emscripten SDK. Následující příkazy nainstalují Emscripten SDK do `~/emsdk` a Raylib 6.2 do `/tmp/raylib`:
+
+```sh
+git clone https://github.com/emscripten-core/emsdk.git ~/emsdk
+cd ~/emsdk
+./emsdk install latest
+./emsdk activate latest
+source ./emsdk_env.sh
+
+git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git /tmp/raylib
+make -C /tmp/raylib/src PLATFORM=PLATFORM_WEB -j"$(nproc)"
+```
+
+Poté z kořenového adresáře projektu, stále ve stejném terminálu s aktivním Emscriptenem, sestavte hru:
+
+```sh
+cd /cesta/k/Motocykly2000
+mkdir -p dist/web
+em++ src/main.cpp \
+  -o dist/web/index.html \
+  -std=c++17 -O2 \
+  -DPLATFORM_WEB \
+  -I/tmp/raylib/src \
+  /tmp/raylib/src/libraylib.web.a \
+  -s USE_GLFW=3 \
+  -s ALLOW_MEMORY_GROWTH=1 \
+  --preload-file data@data \
+  --shell-file web/shell.html
+```
+
+Nahraďte `/cesta/k/Motocykly2000` skutečnou cestou ke klonu projektu. Pokud už adresáře `~/emsdk` nebo `/tmp/raylib` existují, klonování přeskočte. Při každém otevření nového terminálu znovu aktivujte Emscripten příkazem `source ~/emsdk/emsdk_env.sh`.
+
+Spusťte lokální HTTP server:
+
+```sh
+python3 -m http.server 8000 -d dist/web
+```
+
+Nechte server běžet a otevřete `http://localhost:8000` v prohlížeči. WebAssembly se nespouští přímým otevřením souboru přes `file://`.
 
 ## Struktura repozitáře
 
