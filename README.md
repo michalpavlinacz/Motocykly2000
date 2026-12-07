@@ -66,7 +66,15 @@ Wheelie skončí při uvolnění plynu, při sešlápnutí brzdy bez plynu, pokl
 
 Jde o zjednodušený herní model, nikoli o plnohodnotnou fyzikální simulaci. Pro každý stupeň se vypočítá převodní konstanta z primárního a sekundárního převodu, převodu daného stupně, obvodu kola a rozměru pneumatiky. Detail motocyklu zobrazuje orientační maximální rychlost v každém stupni při použití hodnoty `c_ot`.
 
-Trať je složena z úseků s délkou a zakřivením. Její profil určuje aktuální zakřivení vozovky a tím i směr zatáček. Hráč koriguje směr polohou myši; ve vyšší rychlosti roste vliv zatáčky a odstredivá síla. Při příliš velké odchylce od směru vozovky hra zpomalí motocykl a zruší wheelie.
+Trať je složena z úseků s délkou, proměnlivým zakřivením (zatáčka se může plynule utahovat nebo otevírat) a výškovým sklonem. Vozovka i paralaxní horizont se vykreslují s výhledem dopředu (až 320 m), takže nadcházející zatáčky i převýšení jsou vidět v předstihu:
+
+- **Sklon tratě (do kopce / z kopce):** při jízdě do kopce motor ztrácí tah a je potřeba včas podřadit; při sjezdu z kopce gravitace pomáhá zrychlovat. Aktuální sklon zobrazuje panel vlevo nahoře.
+- **Limity zatáček a přilnavost:** každá zatáčka má podle svého poloměru a kategorie motocyklu doporučenou maximální rychlost. Od 90 % limitu se objevuje jemné chvění na hraně přilnavosti; při překročení limitu postupně roste nedotáčivost (snižuje se účinek řízení a motorka klouže k vnější krajnici), dokud jezdec neubere plyn nebo nepřibrzdí.
+- **Upozornění před zatáčkou:** horní banner sleduje trať až 220 m dopředu a zobrazuje směr, vzdálenost do zatáčky a doporučenou maximální rychlost (azurová = v limitu, oranžová = na hraně, červená = nutno brzdit).
+- **Rozdíly podle kategorie motocyklu (`typ_m`):**
+  - **Silniční (`2`):** nejvyšší povolená rychlost v zatáčkách na asfaltu, ale výrazné zpomalení při vyjetí na trávu.
+  - **Chopper (`1`):** nižší limit rychlosti v ostrých zatáčkách kvůli menšímu náklonu, střední ztráta mimo vozovku.
+  - **Cross (`3`):** o něco nižší limit na asfaltu, ale minimální zpomalení a vibrace při vyjetí mimo vozovku (lze projíždět i přes krajnici).
 
 Ukazatel vzdálenosti, číslo kola a jeho postup vycházejí z délky zvoleného profilu. Hra má pouze sledování trasy; neobsahuje soupeře, cílový čas ani klasické pořadí závodníků.
 
@@ -118,7 +126,7 @@ Požadavky: Windows 10/11 (64bit), `w64devkit` s podporou C++17, Raylib 5 a jej�
 V terminálu `w64devkit` z kořenového adresáře projektu spusťte:
 
 ```bash
-g++ src/main.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm
+g++ src/*.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm
 ```
 
 Přepínač `-mwindows` nepoužívejte: správa katalogu používá `std::cin` a `std::cout`. Výslednou aplikaci distribuujte společně se složkou `data/`.
@@ -161,7 +169,7 @@ Poté z kořenového adresáře projektu, stále ve stejném terminálu s aktivn
 ```sh
 cd /cesta/k/Motocykly2000
 mkdir -p dist/web
-em++ src/main.cpp \
+em++ src/*.cpp \
   -o dist/web/index.html \
   -std=c++17 -O2 \
   -DPLATFORM_WEB \
@@ -188,8 +196,13 @@ Nechte server běžet a otevřete `http://localhost:8000` v prohlížeči. WebAs
 ```text
 Motocykly2000/
 ├── src/
-│   ├── main.cpp          # Herní smyčka, stavy aplikace a simulace jízdy
-│   └── engine.hpp        # Načítání dat a assetů, zvuk, tratě a vykreslovací pomocné funkce
+│   ├── main.cpp          # Vstupní bod aplikace a hlavní smyčka (desktop i Emscripten)
+│   ├── screens.hpp/.cpp  # Stavový automat (DEMO, MENU, SUBMENU, SCREENSAVER) a AppContext
+│   ├── race.hpp/.cpp     # Fyzika jízdy, wheelie, přehřátí motoru, pseudo-3D silnice a HUD
+│   ├── moto.hpp/.cpp     # Data motocyklů, profily tratí, sprity kategorií a konzolová správa
+│   ├── ui.hpp/.cpp       # UI téma, fonty, tlačítka, náhled tratě a otáčkoměr
+│   ├── audio.hpp/.cpp    # Procedurální syntéza zvuku motoru, menu a poruchy
+│   └── assets.hpp/.cpp   # Vyhledávání assetů, CP1250->UTF-8 a načítání .pal/.tex/.bmp
 ├── web/
 │   └── shell.html        # HTML šablona pro Emscripten WebAssembly build
 ├── .github/workflows/

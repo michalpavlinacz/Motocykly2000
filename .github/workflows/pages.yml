@@ -36,7 +36,7 @@ jobs:
         run: |
           mkdir -p dist/web
           RAYLIB_WEB_LIB="$(ls /tmp/raylib/src/libraylib*.a | head -n 1)"
-          em++ src/main.cpp \
+          em++ src/*.cpp \
             -o dist/web/index.html \
             -std=c++17 -O2 -Wall \
             -DPLATFORM_WEB \
