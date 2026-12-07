@@ -160,6 +160,95 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
                soundMuted ? UI_ACCENT : Color{74, 222, 128, 255}, true);
 }
 
+float WrapX(float x, float period, float minX) {
+    float r = std::fmod(x - minX, period);
+    if (r < 0.0f) r += period;
+    return minX + r;
+}
+
+void DrawHorizonBackdrop(const RaceState& race, float horizonY) {
+    int horI = static_cast<int>(horizonY);
+
+    // Obloha s jemným teplým oparem u horizontu.
+    DrawRectangleGradientV(0, 0, VIRT_W, horI, {22, 52, 112, 255}, {148, 200, 238, 255});
+    int hazeH = std::min(72, horI);
+    DrawRectangleGradientV(0, horI - hazeH, VIRT_W, hazeH, {255, 220, 175, 0}, {255, 228, 190, 75});
+
+    // Slunce se září (nejpomalejší paralaxa).
+    float sunX = WrapX(1020.0f + race.horizonPan * 0.45f, static_cast<float>(VIRT_W + 240), -120.0f);
+    float sunY = std::max(56.0f, horizonY - 210.0f);
+    DrawCircleGradient({sunX, sunY}, 105.0f, {255, 248, 205, 220}, {255, 210, 110, 0});
+    DrawCircleV({sunX, sunY}, 28.0f, {255, 252, 230, 245});
+
+    // Mraky na obloze (pomalý pohyb větrem + lehká paralaxa).
+    float cloudDrift = static_cast<float>(GetTime()) * 5.0f + race.horizonPan * 0.35f;
+    struct CloudDef { float baseX, yOff, w, h; };
+    constexpr CloudDef kClouds[] = {
+        {140.0f,  155.0f, 150.0f, 34.0f},
+        {470.0f,  195.0f, 190.0f, 40.0f},
+        {830.0f,  135.0f, 130.0f, 30.0f},
+        {1180.0f, 175.0f, 175.0f, 36.0f}
+    };
+    for (const auto& c : kClouds) {
+        float cx = WrapX(c.baseX + cloudDrift, 1680.0f, -200.0f);
+        float cy = std::max(34.0f, horizonY - c.yOff);
+        Color cloudCol = {248, 251, 255, 165};
+        DrawEllipse(static_cast<int>(cx), static_cast<int>(cy), c.w * 0.5f, c.h * 0.5f, cloudCol);
+        DrawEllipse(static_cast<int>(cx - c.w * 0.24f), static_cast<int>(cy + 4.0f), c.w * 0.32f, c.h * 0.38f, cloudCol);
+        DrawEllipse(static_cast<int>(cx + c.w * 0.26f), static_cast<int>(cy + 5.0f), c.w * 0.30f, c.h * 0.36f, cloudCol);
+    }
+
+    // 1. vrstva: Vzdálené modrošedé horské štíty se sněhovými čepičkami.
+    constexpr float kFarPeriod = 1920.0f;
+    struct PeakDef { float x, halfW, h; bool snow; };
+    constexpr PeakDef kFarPeaks[] = {
+        {120.0f,  230.0f, 145.0f, true},
+        {420.0f,  210.0f, 110.0f, false},
+        {730.0f,  260.0f, 165.0f, true},
+        {1080.0f, 220.0f, 120.0f, false},
+        {1420.0f, 250.0f, 155.0f, true},
+        {1740.0f, 210.0f, 105.0f, false}
+    };
+    for (const auto& p : kFarPeaks) {
+        float px = WrapX(p.x + race.horizonPan * 0.65f, kFarPeriod, -320.0f);
+        DrawTriangle({px - p.halfW, horizonY}, {px + p.halfW, horizonY},
+                     {px, horizonY - p.h}, {58, 82, 116, 255});
+        if (p.snow) {
+            float sh = p.h * 0.32f;
+            float sw = p.halfW * 0.32f;
+            DrawTriangle({px - sw, horizonY - p.h + sh}, {px + sw, horizonY - p.h + sh},
+                         {px, horizonY - p.h}, {226, 236, 248, 220});
+        }
+    }
+
+    // 2. vrstva: Střední zelenomodré kopce.
+    constexpr float kMidPeriod = 1800.0f;
+    struct HillDef { float x, halfW, h; };
+    constexpr HillDef kMidHills[] = {
+        {90.0f,   240.0f, 76.0f},
+        {410.0f,  260.0f, 92.0f},
+        {760.0f,  230.0f, 64.0f},
+        {1090.0f, 270.0f, 88.0f},
+        {1450.0f, 250.0f, 70.0f}
+    };
+    for (const auto& h : kMidHills) {
+        float hx = WrapX(h.x + race.horizonPan * 1.0f, kMidPeriod, -300.0f);
+        DrawTriangle({hx - h.halfW, horizonY}, {hx + h.halfW, horizonY},
+                     {hx, horizonY - h.h}, {35, 84, 68, 255});
+    }
+
+    // 3. vrstva: Blízké siluety jehličnatých lesíků u horizontu.
+    constexpr float kTreePeriod = 1600.0f;
+    for (int i = 0; i < 16; ++i) {
+        float tx = WrapX(i * 100.0f + race.horizonPan * 1.4f, kTreePeriod, -160.0f);
+        float treeH = 26.0f + static_cast<float>((i * 13) % 22);
+        float treeW = 14.0f + static_cast<float>((i * 7) % 10);
+        Color treeCol = (i % 2 == 0) ? Color{22, 62, 38, 255} : Color{28, 76, 44, 255};
+        DrawTriangle({tx - treeW, horizonY}, {tx + treeW, horizonY},
+                     {tx, horizonY - treeH}, treeCol);
+    }
+}
+
 } // namespace
 
 void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
@@ -387,17 +476,7 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
 
     float horizonY = std::clamp(sliceY[0], 140.0f, 520.0f);
 
-    // Obloha, slunce a paralaxní kopce navázané na dynamickou výšku horizontu.
-    DrawRectangleGradientV(0, 0, VIRT_W, static_cast<int>(horizonY), {30, 64, 125, 255}, {125, 185, 235, 255});
-    float sunX = std::fmod(1020.0f + race.horizonPan, static_cast<float>(VIRT_W));
-    if (sunX < 0.0f) sunX += VIRT_W;
-    DrawCircleGradient({sunX, horizonY - 228.0f}, 84.0f, {255, 250, 200, 255}, {255, 210, 90, 0});
-    for (int h = -1; h <= 4; ++h) {
-        float hx = std::fmod(h * 340.0f + race.horizonPan * 1.3f, 1700.0f);
-        if (hx < -340.0f) hx += 1700.0f;
-        DrawTriangle({hx - 180.0f, horizonY}, {hx + 180.0f, horizonY},
-                     {hx, horizonY - 87.0f + (h % 2) * 25.0f}, {28, 72, 48, 255});
-    }
+    DrawHorizonBackdrop(race, horizonY);
 
     DrawRectangleGradientV(0, static_cast<int>(horizonY), VIRT_W,
                            static_cast<int>(roadBotY - horizonY), {34, 110, 52, 255}, {22, 78, 36, 255});
