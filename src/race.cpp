@@ -158,9 +158,35 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
                 ? TextFormat("%s za %d m  |  MAX %d km/h", dirTxt, warnDistM, maxKmh)
                 : TextFormat("%s!  |  MAX %d km/h", dirTxt, maxKmh);
             DrawUiTextCentered(fullTxt, {390, 20, 500, 52}, 20, txtCol, true);
-        } else if (race.wheelie) {
-            DrawRectangleRounded({540, 20, 200, 44}, 0.3f, 8, UI_ACCENT);
-            DrawUiTextCentered("WHEELIE!", {540, 20, 200, 44}, 24, WHITE, true);
+        } else {
+            TrackFeature nearFeat = track ? track->EvaluateFeatureAt(race.km) : TrackFeature::NONE;
+            int featDistM = 0;
+            if (track && nearFeat == TrackFeature::NONE) {
+                for (float d = 0.01f; d <= 0.18f; d += 0.01f) {
+                    TrackFeature f = track->EvaluateFeatureAt(race.km + d);
+                    if (f != TrackFeature::NONE) {
+                        nearFeat = f;
+                        featDistM = static_cast<int>(std::round(d * 100.0f)) * 10;
+                        break;
+                    }
+                }
+            }
+            if (nearFeat == TrackFeature::CROSSING) {
+                DrawRectangleRounded({430, 20, 420, 46}, 0.3f, 8, {245, 158, 11, 228});
+                const char* msg = (featDistM > 0)
+                    ? TextFormat("ŽELEZNIČNÍ PŘEJEZD za %d m", featDistM)
+                    : "POZOR: ŽELEZNIČNÍ PŘEJEZD!";
+                DrawUiTextCentered(msg, {430, 20, 420, 46}, 21, UI_BG_DARK, true);
+            } else if (nearFeat == TrackFeature::TUNNEL) {
+                DrawRectangleRounded({470, 20, 340, 46}, 0.3f, 8, {56, 189, 248, 220});
+                const char* msg = (featDistM > 0)
+                    ? TextFormat("TUNEL za %d m", featDistM)
+                    : "PRŮJEZD TUNELEM";
+                DrawUiTextCentered(msg, {470, 20, 340, 46}, 21, UI_BG_DARK, true);
+            } else if (race.wheelie) {
+                DrawRectangleRounded({540, 20, 200, 44}, 0.3f, 8, UI_ACCENT);
+                DrawUiTextCentered("WHEELIE!", {540, 20, 200, 44}, 24, WHITE, true);
+            }
         }
     }
 
@@ -549,7 +575,15 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         DrawRectangleRec({0.0f, yTop, static_cast<float>(VIRT_W), yBot - yTop}, grassCol);
     }
 
-    // Druhý průchod: samotná vozovka, krajnice a středová čára.
+    // Předpočítáme speciální prvky (tunel, přejezd) pro každý pruh silnice.
+    std::array<TrackFeature, SLICES> sliceFeat{};
+    for (int s = 0; s < SLICES; ++s) {
+        float tBot = static_cast<float>(s + 1) / SLICES;
+        float sliceLookahead = std::max(0.0f, (tBike - tBot) / tBike) * kDrawDistKm;
+        sliceFeat[s] = track ? track->EvaluateFeatureAt(race.km + sliceLookahead) : TrackFeature::NONE;
+    }
+
+    // Druhý průchod: samotná vozovka, krajnice, středová čára, koleje přejezdu.
     for (int s = 0; s < SLICES; ++s) {
         float tTop = static_cast<float>(s) / SLICES;
         float tBot = static_cast<float>(s + 1) / SLICES;
@@ -565,13 +599,16 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
 
         float stripePhase = std::fmod(dBot * 6.0f + race.roadScroll, 1.0f);
         bool altStripe = (stripePhase < 0.5f);
+        bool inTunnel = (sliceFeat[s] == TrackFeature::TUNNEL);
 
         Vector2 pTL = {cxTop - halfWTop, yTop};
         Vector2 pTR = {cxTop + halfWTop, yTop};
         Vector2 pBR = {cxBot + halfWBot, yBot};
         Vector2 pBL = {cxBot - halfWBot, yBot};
 
-        Color roadCol = altStripe ? Color{54, 58, 68, 255} : Color{48, 52, 62, 255};
+        Color roadCol = inTunnel
+            ? (altStripe ? Color{34, 38, 46, 255} : Color{28, 32, 40, 255})
+            : (altStripe ? Color{54, 58, 68, 255} : Color{48, 52, 62, 255});
         DrawTriangle(pTL, pBL, pBR, roadCol);
         DrawTriangle(pTL, pBR, pTR, roadCol);
 
@@ -582,17 +619,136 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         DrawLineEx(pTR, pBR, 2.5f + tBot * 4.5f, edgeCol);
 
         if (altStripe) {
-            DrawLineEx({cxTop, yTop}, {cxBot, yBot}, 1.5f + tBot * 5.5f, {248, 250, 252, 210});
+            Color centerCol = inTunnel ? Color{251, 191, 36, 220} : Color{248, 250, 252, 210};
+            DrawLineEx({cxTop, yTop}, {cxBot, yBot}, 1.5f + tBot * 5.5f, centerCol);
         }
     }
 
-    // Silniční patníky po obou stranách vozovky (kopírují předpočítanou křivku centerX a výšku sliceY).
+    // Železniční přejezdy vykreslujeme podle jejich přesné pozice na trati (ne na pevném řádku obrazovky),
+    // aby koleje plynule přijížděly z dálky k motorce a vedly přes celou šířku obrazovky (0..VIRT_W).
+    bool crossingBumpNow = false;
+    if (track) {
+        float totalLen = track->TotalLengthKm();
+        if (totalLen > 0.0f) {
+            float posInLap = std::fmod(race.km, totalLen);
+            if (posInLap < 0.0f) posInLap += totalLen;
+
+            float acc = 0.0f;
+            for (const auto& seg : track->segments) {
+                if (seg.feature == TrackFeature::CROSSING) {
+                    float crossKm = acc + seg.lengthKm * 0.5f;
+                    float deltaKm = crossKm - posInLap;
+                    if (deltaKm < -totalLen * 0.5f) deltaKm += totalLen;
+                    if (deltaKm >  totalLen * 0.5f) deltaKm -= totalLen;
+
+                    if (std::abs(deltaKm) < 0.012f) crossingBumpNow = true;
+
+                    if (deltaKm >= -0.025f && deltaKm <= kDrawDistKm) {
+                        float aheadFrac = deltaKm / kDrawDistKm;
+                        float t = std::clamp(tBike * (1.0f - aheadFrac), 0.02f, 0.995f);
+                        float fIdx = t * SLICES;
+                        int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
+                        float frac = fIdx - idx0;
+                        float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
+                        float halfW = 26.0f + t * 434.0f;
+                        float y = sliceY[idx0] + (sliceY[idx0 + 1] - sliceY[idx0]) * frac;
+
+                        float bedH = 8.0f + t * 24.0f;
+                        float railGap = bedH * 0.28f;
+                        float railThick = 1.5f + t * 3.5f;
+
+                        // Štěrkové lože a dřevěné pražce přes celou šířku obrazovky.
+                        DrawRectangleRec({0.0f, y - bedH * 0.5f, static_cast<float>(VIRT_W), bedH}, {68, 62, 58, 240});
+                        float tieStep = 14.0f + t * 34.0f;
+                        float tieW = 4.0f + t * 10.0f;
+                        for (float tx = 0.0f; tx < VIRT_W; tx += tieStep) {
+                            DrawRectangleRec({tx, y - bedH * 0.42f, tieW, bedH * 0.84f}, {92, 64, 42, 245});
+                        }
+
+                        // Dvě souvislé ocelové kolejnice zleva doprava přes celou obrazovku.
+                        DrawLineEx({0.0f, y - railGap}, {static_cast<float>(VIRT_W), y - railGap}, railThick, {205, 214, 226, 255});
+                        DrawLineEx({0.0f, y + railGap}, {static_cast<float>(VIRT_W), y + railGap}, railThick, {205, 214, 226, 255});
+
+                        // Výstražný kříž a zvednutá červenobílá závora po obou stranách silnice.
+                        float postH = 26.0f + t * 110.0f;
+                        float postW = 3.0f + t * 6.0f;
+                        float lx = cx - halfW - 14.0f - postW;
+                        float rx = cx + halfW + 14.0f;
+                        DrawRectangleRec({lx, y - postH, postW, postH}, {226, 232, 240, 255});
+                        DrawRectangleRec({rx, y - postH, postW, postH}, {226, 232, 240, 255});
+
+                        float armLen = 24.0f + t * 110.0f;
+                        DrawLineEx({lx + postW * 0.5f, y - postH * 0.45f},
+                                   {lx + armLen * 0.45f, y - postH * 1.15f}, 2.5f + t * 4.0f, UI_ACCENT);
+                        DrawLineEx({rx + postW * 0.5f, y - postH * 0.45f},
+                                   {rx - armLen * 0.45f, y - postH * 1.15f}, 2.5f + t * 4.0f, UI_ACCENT);
+
+                        float cs = 6.0f + t * 18.0f;
+                        bool blink = (static_cast<int>(GetTime() * 3.0) % 2 == 0);
+                        for (float sx : {lx + postW * 0.5f, rx + postW * 0.5f}) {
+                            float sy = y - postH * 0.85f;
+                            DrawLineEx({sx - cs, sy - cs * 0.6f}, {sx + cs, sy + cs * 0.6f}, 2.0f + t * 3.0f, UI_ACCENT);
+                            DrawLineEx({sx - cs, sy + cs * 0.6f}, {sx + cs, sy - cs * 0.6f}, 2.0f + t * 3.0f, UI_ACCENT);
+                            DrawCircleV({sx, sy - cs * 0.9f}, 2.5f + t * 4.5f, blink ? WHITE : Color{180, 190, 200, 140});
+                        }
+                    }
+                }
+                acc += seg.lengthKm;
+            }
+        }
+    }
+
+    // Třetí průchod (od horizontu k motorce): tunely přes celou šířku a výšku obrazovky.
+    for (int s = 0; s < SLICES; ++s) {
+        if (sliceFeat[s] != TrackFeature::TUNNEL) continue;
+
+        float tBot = static_cast<float>(s + 1) / SLICES;
+        float dBot = (1.0f - tBot) * (1.0f - tBot);
+        float stripePhase = std::fmod(dBot * 6.0f + race.roadScroll, 1.0f);
+        bool altStripe = (stripePhase < 0.5f);
+
+        float cx = centerX[s + 1];
+        float halfW = 26.0f + tBot * 434.0f;
+        float yB = sliceY[s + 1];
+
+        // Tunel se s přiblížením zvětšuje tak, aby při průjezdu sahal až nad horní okraj obrazovky (y = 0).
+        float archH = 90.0f + tBot * 760.0f;
+        float ceilingTop = yB - archH;
+        float rockTop = std::max(0.0f, ceilingTop - (55.0f + tBot * 260.0f));
+
+        Color wallCol = altStripe ? Color{34, 39, 49, 250} : Color{23, 27, 35, 250};
+        Color ceilCol = altStripe ? Color{20, 24, 32, 245} : Color{14, 17, 24, 245};
+
+        float leftWallW = std::max(0.0f, cx - halfW);
+        float rightWallX = cx + halfW;
+        float rightWallW = std::max(0.0f, static_cast<float>(VIRT_W) - rightWallX);
+
+        if (leftWallW > 0.0f) {
+            DrawRectangleRec({0.0f, rockTop, leftWallW + 2.0f, yB - rockTop + 2.0f}, wallCol);
+        }
+        if (rightWallW > 0.0f) {
+            DrawRectangleRec({rightWallX - 2.0f, rockTop, rightWallW + 2.0f, yB - rockTop + 2.0f}, wallCol);
+        }
+        if (ceilingTop > rockTop) {
+            DrawRectangleRec({0.0f, rockTop, static_cast<float>(VIRT_W), ceilingTop - rockTop + 2.0f}, ceilCol);
+        }
+
+        // Oranžové stropní světlo uprostřed klenby (viditelné, dokud je strop na obrazovce).
+        if (altStripe && ceilingTop > 6.0f) {
+            float lampW = 12.0f + tBot * 44.0f;
+            float lampH = 3.0f + tBot * 8.0f;
+            DrawRectangleRec({cx - lampW * 0.5f, ceilingTop + 4.0f, lampW, lampH}, {255, 200, 95, 235});
+        }
+    }
+
+    // Silniční patníky po obou stranách vozovky (mimo tunely).
     float bollardPhase = std::fmod(race.km / 0.08f, 1.0f);
     for (int b = 0; b < 7; ++b) {
         float u = (b + bollardPhase) / 7.0f;
         float t = u * u;
         float fIdx = t * SLICES;
         int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
+        if (sliceFeat[idx0] == TrackFeature::TUNNEL) continue;
         float frac = fIdx - idx0;
         float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
         float halfW = 26.0f + t * 434.0f;
@@ -613,10 +769,17 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         }
     }
 
+    TrackFeature bikeFeat = track ? track->EvaluateFeatureAt(race.km) : TrackFeature::NONE;
+    if (bikeFeat == TrackFeature::TUNNEL) {
+        DrawRectangle(0, 0, VIRT_W, static_cast<int>(roadBotY), {6, 8, 14, 75});
+    }
+
     float maxTurnNow = CalcMaxTurnSpeedKmh(race.currentCurve, moto.typ_m);
     int vibAmp = 2;
     if (std::abs(race.pm) > 160.0f) {
         vibAmp = (moto.typ_m == 3) ? 4 : 8;
+    } else if (crossingBumpNow) {
+        vibAmp = 5; // Drncání přes koleje na přejezdu
     } else if (maxTurnNow < 500.0f && race.rychlost > maxTurnNow * 0.90f) {
         vibAmp = 4; // Lehké chvění na hraně přilnavosti
     }

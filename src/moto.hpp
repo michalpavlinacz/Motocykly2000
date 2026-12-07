@@ -28,6 +28,9 @@ struct MotoData {
 // Načte technické údaje motocyklu ze souboru .dat a spočítá převodové konstanty.
 bool LoadMotoData(const std::string& datFile, MotoData& out);
 
+// Speciální prvky na trati (tunel, železniční přejezd).
+enum class TrackFeature { NONE, TUNNEL, CROSSING };
+
 // Úsek tratě definovaný délkou, zakřivením (- = vlevo, 0 = rovinka, + = vpravo)
 // a sklonem (- = z kopce, 0 = rovina, + = do kopce).
 // Rozdílné start/end hodnoty umožňují plynulé změny poloměru i převýšení.
@@ -37,14 +40,16 @@ struct TrackSegment {
     float endCurvature;
     float startSlope = 0.0f;
     float endSlope   = 0.0f;
+    TrackFeature feature = TrackFeature::NONE;
 
-    TrackSegment(float len, float curve)
-        : lengthKm(len), startCurvature(curve), endCurvature(curve) {}
-    TrackSegment(float len, float startCurve, float endCurve)
-        : lengthKm(len), startCurvature(startCurve), endCurvature(endCurve) {}
-    TrackSegment(float len, float startCurve, float endCurve, float sSlope, float eSlope)
+    TrackSegment(float len, float curve, TrackFeature feat = TrackFeature::NONE)
+        : lengthKm(len), startCurvature(curve), endCurvature(curve), feature(feat) {}
+    TrackSegment(float len, float startCurve, float endCurve, TrackFeature feat = TrackFeature::NONE)
+        : lengthKm(len), startCurvature(startCurve), endCurvature(endCurve), feature(feat) {}
+    TrackSegment(float len, float startCurve, float endCurve, float sSlope, float eSlope,
+                 TrackFeature feat = TrackFeature::NONE)
         : lengthKm(len), startCurvature(startCurve), endCurvature(endCurve),
-          startSlope(sSlope), endSlope(eSlope) {}
+          startSlope(sSlope), endSlope(eSlope), feature(feat) {}
 };
 
 struct TrackInfo {
@@ -61,6 +66,9 @@ struct TrackInfo {
 
     // Vrátí sklon vozovky v dané ujeté vzdálenosti (> 0 do kopce, < 0 z kopce).
     float EvaluateSlopeAt(float distanceKm) const;
+
+    // Vrátí speciální prvek tratě (tunel / přejezd) v dané vzdálenosti.
+    TrackFeature EvaluateFeatureAt(float distanceKm) const;
 };
 
 // Vyhledá soubory tratí (0.bmp, 1.bmp, ...) a přiřadí jim jízdní profily.

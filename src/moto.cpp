@@ -80,6 +80,23 @@ float TrackInfo::EvaluateSlopeAt(float distanceKm) const {
     });
 }
 
+TrackFeature TrackInfo::EvaluateFeatureAt(float distanceKm) const {
+    float totalLen = TotalLengthKm();
+    if (totalLen <= 0.0f || segments.empty()) return TrackFeature::NONE;
+
+    float posInLap = std::fmod(distanceKm, totalLen);
+    if (posInLap < 0.0f) posInLap += totalLen;
+
+    float acc = 0.0f;
+    for (const auto& seg : segments) {
+        if (posInLap <= acc + seg.lengthKm && seg.lengthKm > 0.0f) {
+            return seg.feature;
+        }
+        acc += seg.lengthKm;
+    }
+    return segments.back().feature;
+}
+
 std::vector<TrackInfo> DiscoverTracks() {
     std::vector<TrackInfo> list;
     const char* defaultNames[3] = {"Rovinka (Top speed)", "Okreska (zatáčky)", "Horské serpentiny"};
@@ -94,8 +111,20 @@ std::vector<TrackInfo> DiscoverTracks() {
         t.bmpFile = bmp;
         t.name = (i < 3) ? defaultNames[i] : ("Trať #" + std::to_string(i));
         if (i % 3 == 0) {
-            // Čistá rovinka pro zkoušku maximální rychlosti.
-            t.segments = {{4.0f, 0.0f}};
+            // Rovinka pro zkoušku maximální rychlosti — zpestřená tunely, železničními přejezdy a jemným horizontem.
+            t.segments = {
+                {0.65f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::NONE},
+                {0.35f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::TUNNEL},
+                {0.55f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::NONE},
+                {0.10f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::CROSSING},
+                {0.45f, 0.0f, 0.0f,  0.00f,  0.28f, TrackFeature::NONE},
+                {0.35f, 0.0f, 0.0f,  0.28f, -0.28f, TrackFeature::NONE},
+                {0.30f, 0.0f, 0.0f, -0.28f,  0.00f, TrackFeature::NONE},
+                {0.38f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::TUNNEL},
+                {0.45f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::NONE},
+                {0.10f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::CROSSING},
+                {0.32f, 0.0f, 0.0f,  0.00f,  0.00f, TrackFeature::NONE}
+            };
         } else if (i % 3 == 1) {
             // Okreska: zatáčky s mírným zvlněným profilem (lehké stoupání a klesání).
             t.segments = {
