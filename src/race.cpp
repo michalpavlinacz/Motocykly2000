@@ -522,9 +522,11 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
     constexpr float roadTopY = 352.0f;
     constexpr float roadBotY = 720.0f;
     constexpr float kDrawDistKm = 0.32f;
+    constexpr float kRoadMarkingsPerKm = 6.0f / kDrawDistKm;
+    constexpr float kRoadScrollPerKm = 0.03f * 3600.0f;
+    constexpr float kFeatureDrawDistKm = kDrawDistKm * kRoadMarkingsPerKm / kRoadScrollPerKm;
 
-    // Výhled dopředu začíná od pozice zadního kola motorky (y = 644 -> tBike),
-    // aby zatáčka i sklon pod motorkou přesně odpovídaly fyzice v race.km.
+    // Výhled dopředu začíná od zadního kola; perspektiva stlačuje vzdálené úseky k horizontu.
     constexpr float tBike = (644.0f - roadTopY) / (roadBotY - roadTopY);
     std::array<float, SLICES + 1> centerX{};
     std::array<float, SLICES + 1> sliceY{};
@@ -539,7 +541,8 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
 
     for (int s = SLICES - 1; s >= 0; --s) {
         float t = static_cast<float>(s) / SLICES;
-        float aheadFrac = std::max(0.0f, (tBike - t) / tBike);
+        float depth = std::max(0.0f, (tBike - t) / tBike);
+        float aheadFrac = depth * depth;
         float lookaheadKm = aheadFrac * kDrawDistKm;
         float effCurv  = track ? track->EvaluateCurvatureAt(race.km + lookaheadKm) : race.currentCurve;
         float effSlope = track ? track->EvaluateSlopeAt(race.km + lookaheadKm)     : race.currentSlope;
@@ -579,7 +582,8 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
     std::array<TrackFeature, SLICES> sliceFeat{};
     for (int s = 0; s < SLICES; ++s) {
         float tBot = static_cast<float>(s + 1) / SLICES;
-        float sliceLookahead = std::max(0.0f, (tBike - tBot) / tBike) * kDrawDistKm;
+        float depth = std::max(0.0f, (tBike - tBot) / tBike);
+        float sliceLookahead = depth * depth * kFeatureDrawDistKm;
         sliceFeat[s] = track ? track->EvaluateFeatureAt(race.km + sliceLookahead) : TrackFeature::NONE;
     }
 
@@ -612,7 +616,8 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         DrawTriangle(pTL, pBL, pBR, roadCol);
         DrawTriangle(pTL, pBR, pTR, roadCol);
 
-        float sliceLookahead = std::max(0.0f, (tBike - tBot) / tBike) * kDrawDistKm;
+        float depth = std::max(0.0f, (tBike - tBot) / tBike);
+        float sliceLookahead = depth * depth * kDrawDistKm;
         float sliceCurv = track ? track->EvaluateCurvatureAt(race.km + sliceLookahead) : race.currentCurve;
         Color edgeCol = (std::abs(sliceCurv) > 0.25f && altStripe) ? UI_ACCENT : Color{226, 232, 240, 255};
         DrawLineEx(pTL, pBL, 2.5f + tBot * 4.5f, edgeCol);
@@ -624,8 +629,7 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         }
     }
 
-    // Železniční přejezdy vykreslujeme podle jejich přesné pozice na trati (ne na pevném řádku obrazovky),
-    // aby koleje plynule přijížděly z dálky k motorce a vedly přes celou šířku obrazovky (0..VIRT_W).
+    // Železniční přejezdy vykreslujeme podle jejich přesné pozice na trati.
     bool crossingBumpNow = false;
     if (track) {
         float totalLen = track->TotalLengthKm();
@@ -643,9 +647,11 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
 
                     if (std::abs(deltaKm) < 0.012f) crossingBumpNow = true;
 
-                    if (deltaKm >= -0.025f && deltaKm <= kDrawDistKm) {
-                        float aheadFrac = deltaKm / kDrawDistKm;
-                        float t = std::clamp(tBike * (1.0f - aheadFrac), 0.02f, 0.995f);
+                    if (deltaKm >= -0.025f && deltaKm <= kFeatureDrawDistKm) {
+                        float t = deltaKm >= 0.0f
+                            ? tBike * (1.0f - std::sqrt(deltaKm / kFeatureDrawDistKm))
+                            : tBike * (1.0f - deltaKm / kFeatureDrawDistKm);
+                        t = std::clamp(t, 0.02f, 0.995f);
                         float fIdx = t * SLICES;
                         int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
                         float frac = fIdx - idx0;
@@ -657,17 +663,22 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         float railGap = bedH * 0.28f;
                         float railThick = 1.5f + t * 3.5f;
 
-                        // Štěrkové lože a dřevěné pražce přes celou šířku obrazovky.
-                        DrawRectangleRec({0.0f, y - bedH * 0.5f, static_cast<float>(VIRT_W), bedH}, {68, 62, 58, 240});
-                        float tieStep = 14.0f + t * 34.0f;
-                        float tieW = 4.0f + t * 10.0f;
-                        for (float tx = 0.0f; tx < VIRT_W; tx += tieStep) {
+                        // Lože, pražce i kolejnice mají perspektivní šířku podle vozovky.
+                        float trackHalfW = halfW * 1.35f;
+                        float trackLeft = cx - trackHalfW;
+                        float trackRight = cx + trackHalfW;
+                        DrawRectangleRec({trackLeft, y - bedH * 0.5f, trackHalfW * 2.0f, bedH},
+                                         {68, 62, 58, 240});
+                        float tieStep = 4.0f + t * 26.0f;
+                        float tieW = 1.5f + t * 6.0f;
+                        for (float tx = trackLeft; tx < trackRight; tx += tieStep) {
                             DrawRectangleRec({tx, y - bedH * 0.42f, tieW, bedH * 0.84f}, {92, 64, 42, 245});
                         }
 
-                        // Dvě souvislé ocelové kolejnice zleva doprava přes celou obrazovku.
-                        DrawLineEx({0.0f, y - railGap}, {static_cast<float>(VIRT_W), y - railGap}, railThick, {205, 214, 226, 255});
-                        DrawLineEx({0.0f, y + railGap}, {static_cast<float>(VIRT_W), y + railGap}, railThick, {205, 214, 226, 255});
+                        DrawLineEx({trackLeft, y - railGap}, {trackRight, y - railGap},
+                                   railThick, {205, 214, 226, 255});
+                        DrawLineEx({trackLeft, y + railGap}, {trackRight, y + railGap},
+                                   railThick, {205, 214, 226, 255});
 
                         // Výstražný kříž a zvednutá červenobílá závora po obou stranách silnice.
                         float postH = 26.0f + t * 110.0f;
@@ -741,14 +752,18 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         }
     }
 
-    // Silniční patníky po obou stranách vozovky (mimo tunely).
-    float bollardPhase = std::fmod(race.km / 0.08f, 1.0f);
-    for (int b = 0; b < 7; ++b) {
-        float u = (b + bollardPhase) / 7.0f;
-        float t = u * u;
+    // Patníky sdílí perspektivní fázi silničního značení, takže se pohybují stejnou rychlostí.
+    constexpr float kBollardSpacingDepth = 1.0f / 8.0f;
+    constexpr float kBollardNearDepth = (1.0f - tBike) * (1.0f - tBike);
+    float bollardPhase = std::fmod(-race.roadScroll / 6.0f, kBollardSpacingDepth);
+    if (bollardPhase < 0.0f) bollardPhase += kBollardSpacingDepth;
+    for (int b = 0; b <= 8; ++b) {
+        float depth = bollardPhase + b * kBollardSpacingDepth;
+        if (depth < kBollardNearDepth || depth > 1.0f) continue;
+        float t = 1.0f - std::sqrt(depth);
         float fIdx = t * SLICES;
         int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
-        if (sliceFeat[idx0] == TrackFeature::TUNNEL) continue;
+        if (track && track->EvaluateFeatureAt(race.km + depth * kDrawDistKm) == TrackFeature::TUNNEL) continue;
         float frac = fIdx - idx0;
         float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
         float halfW = 26.0f + t * 434.0f;
