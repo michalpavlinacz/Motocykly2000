@@ -21,7 +21,7 @@ if errorlevel 1 exit /b 1
 if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
 
 echo Kompiluji Motocykly 2000 pro WebAssembly...
-call em++ src\main.cpp ^
+call em++ src\main.cpp src\assets.cpp src\audio.cpp src\moto.cpp src\ui.cpp src\race.cpp src\screens.cpp ^
     -o "%OUT_DIR%\index.html" ^
     -std=c++17 -O2 -Wall ^
     -DPLATFORM_WEB ^

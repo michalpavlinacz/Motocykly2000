@@ -1,0 +1,78 @@
+#pragma once
+#include <array>
+#include <string>
+#include <vector>
+#include "raylib.h"
+
+// Technické parametry jednoho motocyklu načtené ze souboru .dat.
+struct MotoData {
+    std::string fileStem;        // Název souboru bez přípony (např. "CBR600F"), slouží k dohledání .inf a .bmp
+    std::string znacka;
+    std::string model;
+    float prim_p = 1.0f;         // Primární převod
+    float sek_p  = 1.0f;         // Sekundární převod
+    int poc_p    = 5;            // Počet rychlostních stupňů
+    std::vector<float> prevod;   // Převodové poměry jednotlivých stupňů
+    int c_ot     = 6500;         // Začátek červené zóny otáčkoměru (a limit otáček pod zátěží)
+    int max_ot   = 8500;         // Maximální rozsah otáčkoměru (a limit na neutrál)
+    int typ_m    = 1;            // Kategorie motorky: 1 = Chopper, 2 = Silniční, 3 = Cross
+    int sirka_pneu = 180;        // Šířka zadní pneumatiky (mm)
+    int proc_vyska = 70;         // Profilové číslo pneumatiky (%)
+    int vel_kola   = 16;         // Průměr ráfku (palce)
+    std::vector<float> konst;    // Předpočítané převodové konstanty: rychlost [km/h] = otáčky * konst[stupeň]
+
+    // Spočítá obvod zadního kola a z něj převodovou konstantu pro každý rychlostní stupeň.
+    void SpoctiKonstanty();
+};
+
+// Načte technické údaje motocyklu ze souboru .dat a spočítá převodové konstanty.
+bool LoadMotoData(const std::string& datFile, MotoData& out);
+
+// Úsek tratě definovaný délkou a zakřivením (- = vlevo, 0 = rovinka, + = vpravo).
+// Rozdílné startCurvature a endCurvature umožňují plynulé utažení nebo otevření zatáčky.
+struct TrackSegment {
+    float lengthKm;
+    float startCurvature;
+    float endCurvature;
+
+    TrackSegment(float len, float curve)
+        : lengthKm(len), startCurvature(curve), endCurvature(curve) {}
+    TrackSegment(float len, float startCurve, float endCurve)
+        : lengthKm(len), startCurvature(startCurve), endCurvature(endCurve) {}
+};
+
+struct TrackInfo {
+    int id = 0;
+    std::string bmpFile;
+    std::string name;
+    std::vector<TrackSegment> segments;
+
+    // Celková délka jednoho kola tratě v kilometrech.
+    float TotalLengthKm() const;
+
+    // Vrátí cílové zakřivení vozovky v dané ujeté vzdálenosti (s plynulou změnou v úseku).
+    float EvaluateCurvatureAt(float distanceKm) const;
+};
+
+// Vyhledá soubory tratí (0.bmp, 1.bmp, ...) a přiřadí jim jízdní profily.
+std::vector<TrackInfo> DiscoverTracks();
+
+// Sada retro spritů pro jednu kategorii motocyklu (7 úhlů náklonu, 3 wheelie, 1 zastavení).
+struct CategorySprites {
+    std::array<Texture2D, 7> lean{};
+    std::array<Texture2D, 3> wheelie{};
+    Texture2D stopTex{};
+
+    // Výchozí pozice vykreslení v původním rozlišení 640×480 (při kreslení se násobí 2×).
+    int leanOffX = 275, leanOffY = 200;
+    int wheelOffX = 282, wheelOffY = 165;
+    int stopOffX = 295, stopOffY = 180;
+
+    void Load(int typ_m);
+    void Unload();
+};
+
+#ifndef __EMSCRIPTEN__
+// Interaktivní konzolová správa katalogu (přidání / smazání motocyklu) pro desktopový build.
+void SpravaMotocykluKonzole();
+#endif

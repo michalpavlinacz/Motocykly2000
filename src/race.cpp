@@ -1,0 +1,438 @@
+#include "race.hpp"
+#include "assets.hpp"
+#include "ui.hpp"
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+void SpawnSmoke(RaceState& race, float ox, float oy, Color c, float baseRad,
+                float lifeMax, float vxSpread, float vyMin, float vyMax) {
+    if (race.smokeParticles.size() >= 110) return;
+    SmokeParticle sp{};
+    sp.x = ox + static_cast<float>(GetRandomValue(-14, 14));
+    sp.y = oy + static_cast<float>(GetRandomValue(-8, 8));
+    sp.vx = static_cast<float>(GetRandomValue(static_cast<int>(-vxSpread), static_cast<int>(vxSpread))) - race.currentCurve * 25.0f;
+    sp.vy = -static_cast<float>(GetRandomValue(static_cast<int>(vyMin), static_cast<int>(vyMax)));
+    sp.radius = baseRad + static_cast<float>(GetRandomValue(0, 6));
+    sp.life = 0.0f;
+    sp.maxLife = lifeMax;
+    sp.col = c;
+    race.smokeParticles.push_back(sp);
+}
+
+void UpdateEngineOverheat(RaceState& race, float dt, bool lmb, float maxNeutralRpm, EngineAudio& audio) {
+    float engX = 640.0f + race.pm * 2.0f;
+    float engY = 538.0f;
+
+    // Držení plného plynu na neutrál v omezovači přehřeje motor a po 10 s jej zničí.
+    if (!race.engineDestroyed && race.stupen == 0 && lmb && race.otacky >= maxNeutralRpm * 0.99f) {
+        race.neutralMaxRpmTimer += dt;
+        if (race.neutralMaxRpmTimer >= 10.0f) {
+            race.engineDestroyed = true;
+            race.wheelie = false;
+            audio.TriggerBreakdown();
+            for (int i = 0; i < 22; ++i) {
+                Color puff = (i < 6) ? Color{251, 146, 60, 220} : Color{75, 85, 99, 210};
+                SpawnSmoke(race, engX, engY, puff, 12.0f, 1.4f + (i % 5) * 0.25f, 85.0f, 65.0f, 165.0f);
+            }
+        }
+    } else if (!race.engineDestroyed) {
+        race.neutralMaxRpmTimer = std::max(0.0f, race.neutralMaxRpmTimer - dt * 1.5f);
+    }
+
+    if (race.engineDestroyed) {
+        race.smokeSpawnTimer += dt;
+        if (race.smokeSpawnTimer >= 0.055f) {
+            race.smokeSpawnTimer = 0.0f;
+            Color soot = (GetRandomValue(0, 2) == 0) ? Color{55, 65, 81, 195} : Color{100, 116, 139, 185};
+            SpawnSmoke(race, engX, engY, soot, 10.0f, 1.8f, 35.0f, 55.0f, 105.0f);
+        }
+    } else if (race.neutralMaxRpmTimer >= 4.0f) {
+        race.smokeSpawnTimer += dt;
+        if (race.smokeSpawnTimer >= 0.14f) {
+            race.smokeSpawnTimer = 0.0f;
+            SpawnSmoke(race, engX, engY, {203, 213, 225, 130}, 7.0f, 1.0f, 22.0f, 45.0f, 80.0f);
+        }
+    }
+
+    for (size_t i = 0; i < race.smokeParticles.size();) {
+        race.smokeParticles[i].x += race.smokeParticles[i].vx * dt;
+        race.smokeParticles[i].y += race.smokeParticles[i].vy * dt;
+        race.smokeParticles[i].radius += 16.0f * dt;
+        race.smokeParticles[i].life += dt;
+        if (race.smokeParticles[i].life >= race.smokeParticles[i].maxLife) {
+            race.smokeParticles[i] = race.smokeParticles.back();
+            race.smokeParticles.pop_back();
+        } else {
+            ++i;
+        }
+    }
+}
+
+void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* track,
+                 Vector2 mouseHD, bool soundMuted) {
+    int currentLap = 1;
+    float lapProgress = 0.0f;
+    if (track) {
+        float totalLen = track->TotalLengthKm();
+        if (totalLen > 0.0f) {
+            currentLap = static_cast<int>(race.km / totalLen) + 1;
+            lapProgress = std::fmod(race.km, totalLen) / totalLen;
+        }
+    }
+
+    // Levý horní panel s časem, kolem a postupem tratí.
+    DrawRectangleRounded({24, 20, 340, 134}, 0.2f, 8, {15, 18, 24, 190});
+    int elapsed = static_cast<int>(GetTime() - race.raceStartTime);
+    DrawUiText(TextFormat("ČAS:   %02d:%02d   |  KOLO %d", elapsed / 60, elapsed % 60, currentLap), 44, 32, 20, UI_TEXT_MAIN, true);
+    DrawUiText(TextFormat("TRASA: %.2f km (%.0f%%)", race.km, lapProgress * 100.0f), 44, 60, 20, UI_ACCENT_2);
+    if (track) {
+        DrawUiText(track->name.c_str(), 44, 88, 18, UI_TEXT_MUTED);
+    }
+    DrawRectangleRounded({44, 118, 290, 12}, 0.5f, 4, UI_CARD_BG);
+    DrawRectangleRounded({44, 118, std::max(8.0f, 290.0f * lapProgress), 12}, 0.5f, 4, UI_ACCENT);
+
+    // Horní stavové bannery (zničení motoru, přehřátí, ostrá zatáčka, wheelie).
+    if (race.engineDestroyed) {
+        DrawRectangleRounded({440, 20, 400, 48}, 0.3f, 8, {230, 57, 70, 240});
+        DrawUiTextCentered("MOTOR ZNIČEN! (R = Restart)", {440, 20, 400, 48}, 24, WHITE, true);
+    } else if (race.neutralMaxRpmTimer >= 3.0f) {
+        DrawRectangleRounded({450, 20, 380, 46}, 0.3f, 8, {245, 158, 11, 235});
+        DrawUiTextCentered(TextFormat("PŘEHŘÁTÍ MOTORU! %.1f / 10 s", race.neutralMaxRpmTimer),
+                           {450, 20, 380, 46}, 21, UI_BG_DARK, true);
+    } else if (std::abs(race.currentCurve) > 0.30f) {
+        bool isSharp = std::abs(race.currentCurve) > 0.70f;
+        Color bannerCol = isSharp ? Color{230, 57, 70, 235} : Color{245, 158, 11, 225};
+        DrawRectangleRounded({500, 20, 280, 46}, 0.3f, 8, bannerCol);
+        const char* txt = (race.currentCurve < 0)
+            ? (isSharp ? "<<< OSTRÁ LEVÁ!" : "<<< ZATÁČKA VLEVO")
+            : (isSharp ? "OSTRÁ PRAVÁ! >>>" : "ZATÁČKA VPRAVO >>>");
+        DrawUiTextCentered(txt, {500, 20, 280, 46}, 22, isSharp ? WHITE : UI_BG_DARK, true);
+    } else if (race.wheelie) {
+        DrawRectangleRounded({540, 20, 200, 44}, 0.3f, 8, UI_ACCENT);
+        DrawUiTextCentered("WHEELIE!", {540, 20, 200, 44}, 24, WHITE, true);
+    }
+
+    // Indikátor polohy myši (řízení) nad spodním panelem.
+    DrawRectangleRounded({560, 684, 160, 16}, 0.5f, 6, {15, 18, 24, 180});
+    float steerPos = 568.0f + (mouseHD.x / static_cast<float>(VIRT_W)) * 144.0f;
+    DrawCircle(static_cast<int>(steerPos), 692, 8, UI_ACCENT);
+
+    // Spodní přístrojová deska (otáčkoměr, rychloměr, zařazený stupeň, nápověda).
+    DrawRectangle(0, 720, VIRT_W, 240, {16, 19, 26, 255});
+    DrawLineEx({0, 720}, {VIRT_W, 720}, 2.0f, {51, 65, 85, 255});
+
+    DrawModernTachometer(190, 840, 96.0f, race.otacky, static_cast<float>(moto.c_ot), static_cast<float>(moto.max_ot));
+
+    DrawRectangleRounded({350, 748, 440, 184}, 0.12f, 8, UI_CARD_BG);
+    DrawUiText(TextFormat("%3d", static_cast<int>(race.rychlost)), 384, 770, 88, UI_TEXT_MAIN, true);
+    DrawUiText("km/h", 556, 824, 28, UI_TEXT_MUTED);
+    DrawUiText(TextFormat("%5d RPM", static_cast<int>(race.otacky)), 388, 880, 28, UI_ACCENT_2, true);
+
+    Color gearBg = (race.stupen == 0) ? Color{34, 197, 94, 255} : UI_ACCENT;
+    DrawRectangleRounded({670, 772, 92, 132}, 0.2f, 8, gearBg);
+    const char* gearStr = (race.stupen == 0) ? "N" : TextFormat("%d", race.stupen);
+    DrawUiTextCentered(gearStr, {670, 772, 92, 132}, 64, WHITE, true);
+
+    DrawRectangleRounded({820, 748, 432, 184}, 0.12f, 8, UI_CARD_BG);
+    DrawUiText(TextFormat("%s %s", moto.znacka.c_str(), moto.model.c_str()), 844, 768, 28, UI_TEXT_MAIN, true);
+    if (race.engineDestroyed) {
+        DrawUiText("Stav: MOTOR ZNIČEN", 844, 816, 22, UI_ACCENT, true);
+        DrawUiText("R: Restart | ESC: Zpět do menu", 844, 848, 22, UI_TEXT_MUTED);
+    } else {
+        DrawUiText("LMB: Plyn  |  RMB: Brzda", 844, 816, 22, UI_TEXT_MUTED);
+        DrawUiText("W/S: Řazení | SPACE: Na zadní", 844, 848, 22, UI_TEXT_MUTED);
+    }
+    DrawUiText(soundMuted ? "Zvuk: VYPNUTO (M)" : "Zvuk: ZAPNUTO (M)", 844, 888, 22,
+               soundMuted ? UI_ACCENT : Color{74, 222, 128, 255}, true);
+}
+
+} // namespace
+
+void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
+    LoadVgaPalette("barvy.pal");
+    race.sprites.Unload();
+    race.sprites.Load(moto.typ_m);
+
+    race.rychlost = 0.0f;
+    race.otacky   = 0.0f;
+    race.stupen   = 0;
+    race.bstupen  = 0;
+    race.wheelie  = false;
+    race.pm       = 0.0f;
+    race.km       = 0.0f;
+    race.roadScroll = 0.0f;
+    race.currentCurve = 0.0f;
+    race.horizonPan   = 0.0f;
+    race.speedNeutral = 0.0f;
+    race.neutralMaxRpmTimer = 0.0f;
+    race.smokeSpawnTimer    = 0.0f;
+    race.engineDestroyed    = false;
+    race.smokeParticles.clear();
+    audio.ResetBreakdown();
+    race.raceStartTime = GetTime();
+}
+
+bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
+                Vector2 mouseHD, float dt, bool soundMuted, EngineAudio& audio) {
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        audio.ResetBreakdown();
+        audio.Update(0.0f, false, false);
+        race.sprites.Unload();
+        return true;
+    }
+
+    if (race.engineDestroyed && IsKeyPressed(KEY_R)) {
+        InitRace(race, moto, audio);
+        return false;
+    }
+
+    // Fyzika byla původně laděna pro 60 FPS; dt60 normalizuje přírůstky na libovolnou obnovovací frekvenci.
+    float dt60 = dt * 60.0f;
+    float mx = mouseHD.x * 0.5f; // Přepočet do šířky původního řízení 0..640
+
+    bool lmb = IsMouseButtonDown(MOUSE_LEFT_BUTTON);
+    bool rmb = IsMouseButtonDown(MOUSE_RIGHT_BUTTON);
+    bool lmbPressed = IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
+    bool rmbPressed = IsMouseButtonPressed(MOUSE_RIGHT_BUTTON);
+
+    float plus_ot = (moto.c_ot / 70.0f) * 0.45f * dt60;
+
+    bool shiftUp   = (lmb && rmbPressed) || IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W);
+    bool shiftDown = (rmb && lmbPressed) || IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S);
+
+    // Klasický start na zadní kolo: z neutrálu nad 65 % c_ot rovnou zařadit 1. stupeň.
+    if (!race.engineDestroyed && race.stupen == 0 && shiftUp && race.otacky > moto.c_ot * 0.65f) {
+        race.wheelie = true;
+        race.otacky = moto.c_ot * 0.80f;
+    }
+
+    if (shiftUp) race.stupen++;
+    if (shiftDown) race.stupen--;
+    race.stupen = std::clamp(race.stupen, 0, moto.poc_p);
+
+    bool gasOn = !race.engineDestroyed && lmb && (!rmb || race.wheelie);
+    if (gasOn) {
+        if (race.stupen == 0) {
+            race.otacky += 2.0f * plus_ot;
+        } else {
+            // Zjednodušená křivka nárůstu otáček podle zóny a zařazeného stupně.
+            if (race.otacky <= moto.c_ot * 0.25f)      race.otacky += plus_ot * 2.1f / (race.stupen + 1);
+            else if (race.otacky <= moto.c_ot * 0.50f) race.otacky += plus_ot * 1.8f / (race.stupen + 1);
+            else if (race.otacky < moto.c_ot * 0.75f)  race.otacky += plus_ot * 2.1f / (race.stupen + 1);
+            else if (race.otacky < moto.c_ot * 0.875f) race.otacky += plus_ot * 1.4f / (race.stupen + 1);
+            else                                       race.otacky += plus_ot * 0.6f / (race.stupen + 1);
+        }
+    } else if (race.engineDestroyed) {
+        race.otacky -= std::max(250.0f, static_cast<float>(moto.max_ot) * 1.8f) * dt;
+    } else {
+        race.otacky -= 6.0f * 0.45f * dt60;
+    }
+
+    if (rmb && !lmb && race.stupen != 0) {
+        race.rychlost = std::max(0.0f, race.rychlost - 1.5f * dt60);
+        if (moto.konst[race.stupen] > 0.0f) race.otacky = race.rychlost / moto.konst[race.stupen];
+    }
+
+    if (race.stupen == 1 && rmb && !lmb) race.speedNeutral = race.otacky * moto.konst[1];
+
+    // Při přeřazení přepočítáme otáčky z aktuální rychlosti a nové převodové konstanty.
+    if (race.bstupen != race.stupen && race.stupen > 0 && moto.konst[race.stupen] > 0.0f) {
+        if (!(race.bstupen == 0 && race.stupen == 1 && race.wheelie)) {
+            race.otacky = race.rychlost / moto.konst[race.stupen];
+        }
+    }
+
+    float maxNeutralRpm = static_cast<float>(std::max(moto.max_ot, moto.c_ot));
+
+    if (race.stupen == 0) {
+        if (race.engineDestroyed) {
+            race.otacky = std::max(0.0f, race.otacky);
+            if (rmb) race.speedNeutral -= 2.5f * dt60;
+            race.speedNeutral = std::max(0.0f, race.speedNeutral - 0.6f * dt60);
+            race.rychlost = race.speedNeutral;
+        } else {
+            float idleRpm = moto.c_ot / 11.1f;
+            if (race.otacky <= idleRpm) race.otacky = idleRpm;
+            else if (!lmb) race.otacky -= 2.0f * plus_ot;
+            race.otacky = std::clamp(race.otacky, idleRpm, maxNeutralRpm);
+
+            if (rmb) race.speedNeutral -= 2.5f * dt60;
+            race.speedNeutral = std::max(0.0f, race.speedNeutral - 0.5f * dt60);
+            race.rychlost = race.speedNeutral;
+        }
+    } else {
+        if (race.engineDestroyed) {
+            race.rychlost = std::max(0.0f, race.rychlost - (rmb ? 2.0f : 0.45f) * dt60);
+            race.otacky = (moto.konst[race.stupen] > 0.0f) ? (race.rychlost / moto.konst[race.stupen]) : 0.0f;
+        } else {
+            race.otacky = std::clamp(race.otacky, 0.0f, static_cast<float>(moto.c_ot));
+            race.rychlost = race.otacky * moto.konst[race.stupen];
+            if (race.bstupen == 0 && race.stupen == 1 && race.rychlost < 10.0f) {
+                race.rychlost = 10.0f;
+                race.otacky = race.rychlost / moto.konst[1];
+            }
+        }
+    }
+
+    UpdateEngineOverheat(race, dt, lmb, maxNeutralRpm, audio);
+
+    if (!race.engineDestroyed && IsKeyPressed(KEY_SPACE) && (race.stupen == 1 || race.stupen == 2) &&
+        lmb && race.otacky > moto.c_ot * 0.30f) {
+        race.wheelie = true;
+    }
+
+    if (race.wheelie) {
+        if ((rmb && !lmb) || !lmb || race.otacky < moto.c_ot * 0.25f || race.stupen == 0 || race.rychlost <= 0.5f) {
+            race.wheelie = false;
+        }
+    }
+
+    // Zjištění cílového zakřivení vozovky podle aktuální pozice v okruhu (včetně plynulého utažení/otevření).
+    float targetCurve = track ? track->EvaluateCurvatureAt(race.km) : 0.0f;
+    race.currentCurve += (targetCurve - race.currentCurve) * std::min(1.0f, dt * 4.5f);
+
+    if (race.rychlost > 0.5f) {
+        float steerInput = ((mx - 320.0f) / 36.0f) / (race.wheelie ? 2.2f : 1.0f);
+        float centrifugal = race.currentCurve * (race.rychlost / 42.0f);
+        race.pm += (steerInput - centrifugal) * dt60;
+        race.horizonPan -= race.currentCurve * (race.rychlost / 95.0f) * dt60;
+
+        // Vyjetí na trávu (|pm| > 160) zpomalí motorku a ukončí wheelie.
+        if (std::abs(race.pm) > 160.0f) {
+            race.rychlost = std::max(0.0f, race.rychlost - 1.3f * dt60);
+            if (race.stupen != 0 && moto.konst[race.stupen] > 0.0f) {
+                race.otacky = race.rychlost / moto.konst[race.stupen];
+            }
+            race.wheelie = false;
+        }
+        race.pm = std::clamp(race.pm, -320.0f, 320.0f);
+    }
+
+    race.roadScroll += race.rychlost * dt * 0.03f;
+    if (race.roadScroll >= 1.0f) race.roadScroll -= 1.0f;
+    race.km += race.rychlost * (dt / 3600.0f);
+    race.bstupen = race.stupen;
+
+    audio.Update(race.otacky, gasOn, !soundMuted);
+    return false;
+}
+
+void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* track,
+              Vector2 mouseHD, bool soundMuted) {
+    float mx = mouseHD.x * 0.5f;
+    int poloha = std::clamp(static_cast<int>(mx / 92.0f), 0, 6);
+    if (race.rychlost <= 0.5f) poloha = 3;
+    if (race.wheelie) poloha = std::clamp(poloha, 2, 4);
+
+    // Obloha, slunce a paralaxní kopce na horizontu.
+    DrawRectangleGradientV(0, 0, VIRT_W, 352, {30, 64, 125, 255}, {125, 185, 235, 255});
+    float sunX = std::fmod(1020.0f + race.horizonPan, static_cast<float>(VIRT_W));
+    if (sunX < 0.0f) sunX += VIRT_W;
+    DrawCircleGradient({sunX, 124.0f}, 84.0f, {255, 250, 200, 255}, {255, 210, 90, 0});
+    for (int h = -1; h <= 4; ++h) {
+        float hx = std::fmod(h * 340.0f + race.horizonPan * 1.3f, 1700.0f);
+        if (hx < -340.0f) hx += 1700.0f;
+        DrawTriangle({hx - 180.0f, 352.0f}, {hx + 180.0f, 352.0f}, {hx, 265.0f + (h % 2) * 25.0f}, {28, 72, 48, 255});
+    }
+
+    DrawRectangleGradientV(0, 352, VIRT_W, 368, {34, 110, 52, 255}, {22, 78, 36, 255});
+
+    // Pseudo-3D vykreslení silnice po vodorovných pruzích od horizontu dolů.
+    constexpr int SLICES = 46;
+    constexpr float roadTopY = 352.0f;
+    constexpr float roadBotY = 720.0f;
+    constexpr float sliceH   = (roadBotY - roadTopY) / SLICES;
+
+    for (int s = 0; s < SLICES; ++s) {
+        float tTop = static_cast<float>(s) / SLICES;
+        float tBot = static_cast<float>(s + 1) / SLICES;
+        float dTop = (1.0f - tTop) * (1.0f - tTop);
+        float dBot = (1.0f - tBot) * (1.0f - tBot);
+
+        float cxTop = 640.0f + race.currentCurve * 680.0f * dTop;
+        float cxBot = 640.0f + race.currentCurve * 680.0f * dBot;
+        float halfWTop = 110.0f + tTop * 350.0f;
+        float halfWBot = 110.0f + tBot * 350.0f;
+        float yTop = roadTopY + s * sliceH;
+        float yBot = yTop + sliceH + 0.5f;
+
+        float stripePhase = std::fmod(dBot * 6.0f + race.roadScroll, 1.0f);
+        bool altStripe = (stripePhase < 0.5f);
+
+        Color grassCol = altStripe ? Color{30, 102, 48, 255} : Color{25, 88, 40, 255};
+        DrawRectangle(0, static_cast<int>(yTop), VIRT_W, static_cast<int>(sliceH + 1), grassCol);
+
+        Vector2 pTL = {cxTop - halfWTop, yTop};
+        Vector2 pTR = {cxTop + halfWTop, yTop};
+        Vector2 pBR = {cxBot + halfWBot, yBot};
+        Vector2 pBL = {cxBot - halfWBot, yBot};
+
+        Color roadCol = altStripe ? Color{54, 58, 68, 255} : Color{48, 52, 62, 255};
+        DrawTriangle(pTL, pBL, pBR, roadCol);
+        DrawTriangle(pTL, pBR, pTR, roadCol);
+
+        Color edgeCol = (std::abs(race.currentCurve) > 0.25f && altStripe) ? UI_ACCENT : Color{226, 232, 240, 255};
+        DrawLineEx(pTL, pBL, 3.0f + tBot * 4.0f, edgeCol);
+        DrawLineEx(pTR, pBR, 3.0f + tBot * 4.0f, edgeCol);
+
+        if (altStripe) {
+            DrawLineEx({cxTop, yTop}, {cxBot, yBot}, 2.0f + tBot * 5.0f, {248, 250, 252, 210});
+        }
+    }
+
+    // Silniční patníky po obou stranách vozovky.
+    float bollardPhase = std::fmod(race.km / 0.08f, 1.0f);
+    for (int b = 0; b < 6; ++b) {
+        float u = (b + bollardPhase) / 6.0f;
+        float t = u * u;
+        float d = (1.0f - t) * (1.0f - t);
+        float cx = 640.0f + race.currentCurve * 680.0f * d;
+        float halfW = 110.0f + t * 350.0f;
+        float yB = roadTopY + t * (roadBotY - roadTopY);
+        int postW = static_cast<int>(4.0f + t * 8.0f);
+        int postH = static_cast<int>(9.0f + t * 33.0f);
+        int lx = static_cast<int>(cx - halfW - 16.0f - postW);
+        int rx = static_cast<int>(cx + halfW + 16.0f);
+        int py = static_cast<int>(yB) - postH;
+        DrawRectangle(lx, py, postW, postH, WHITE);
+        DrawRectangle(rx, py, postW, postH, WHITE);
+        if (postH > 12) {
+            int bandH = std::max(2, postH / 5);
+            DrawRectangle(lx, py + bandH, postW, bandH, {30, 30, 35, 255});
+            DrawRectangle(rx, py + bandH, postW, bandH, {30, 30, 35, 255});
+            DrawRectangle(lx, py + bandH + 1, postW, std::max(1, bandH - 2), WHITE);
+            DrawRectangle(rx, py + bandH + 1, postW, std::max(1, bandH - 2), {255, 140, 0, 255});
+        }
+    }
+
+    int vibX = (race.rychlost > 0.5f) ? GetRandomValue(0, std::abs(race.pm) > 160 ? 8 : 2) : 0;
+    int vibY = (race.rychlost > 0.5f) ? GetRandomValue(0, std::abs(race.pm) > 160 ? 8 : 2) : 0;
+
+    DrawEllipse(640 + static_cast<int>(race.pm * 2.0f), 644, race.wheelie ? 44 : 68, 16, {0, 0, 0, 95});
+
+    auto drawMotoScaled = [&](Texture2D tex, int offX, int offY, int vx, int vy) {
+        if (!tex.id) return;
+        Rectangle src = {0, 0, static_cast<float>(tex.width), static_cast<float>(tex.height)};
+        Rectangle dst = {(offX + race.pm) * 2.0f + vx, offY * 2.0f + vy, tex.width * 2.0f, tex.height * 2.0f};
+        DrawTexturePro(tex, src, dst, {0, 0}, 0.0f, WHITE);
+    };
+
+    if (race.rychlost <= 0.5f) {
+        drawMotoScaled(race.sprites.stopTex, race.sprites.stopOffX, race.sprites.stopOffY, 0, 0);
+    } else if (race.wheelie) {
+        drawMotoScaled(race.sprites.wheelie[poloha - 2], race.sprites.wheelOffX, race.sprites.wheelOffY + 14, vibX, vibY);
+    } else {
+        drawMotoScaled(race.sprites.lean[poloha], race.sprites.leanOffX, race.sprites.leanOffY, vibX, vibY);
+    }
+
+    for (const auto& sp : race.smokeParticles) {
+        float t = std::clamp(1.0f - (sp.life / sp.maxLife), 0.0f, 1.0f);
+        Color c = sp.col;
+        c.a = static_cast<unsigned char>(sp.col.a * t);
+        DrawCircleV({sp.x, sp.y}, sp.radius, c);
+    }
+
+    DrawRaceHud(race, moto, track, mouseHD, soundMuted);
+}

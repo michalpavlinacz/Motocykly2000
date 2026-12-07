@@ -118,7 +118,7 @@ Požadavky: Windows 10/11 (64bit), `w64devkit` s podporou C++17, Raylib 5 a jej�
 V terminálu `w64devkit` z kořenového adresáře projektu spusťte:
 
 ```bash
-g++ src/main.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm
+g++ src/*.cpp -o Motocykly2000.exe -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I"C:\raylib\raylib\src" -L"C:\raylib\raylib\src" -lraylib -lopengl32 -lgdi32 -lwinmm
 ```
 
 Přepínač `-mwindows` nepoužívejte: správa katalogu používá `std::cin` a `std::cout`. Výslednou aplikaci distribuujte společně se složkou `data/`.
@@ -161,7 +161,7 @@ Poté z kořenového adresáře projektu, stále ve stejném terminálu s aktivn
 ```sh
 cd /cesta/k/Motocykly2000
 mkdir -p dist/web
-em++ src/main.cpp \
+em++ src/*.cpp \
   -o dist/web/index.html \
   -std=c++17 -O2 \
   -DPLATFORM_WEB \
@@ -188,8 +188,13 @@ Nechte server běžet a otevřete `http://localhost:8000` v prohlížeči. WebAs
 ```text
 Motocykly2000/
 ├── src/
-│   ├── main.cpp          # Herní smyčka, stavy aplikace a simulace jízdy
-│   └── engine.hpp        # Načítání dat a assetů, zvuk, tratě a vykreslovací pomocné funkce
+│   ├── main.cpp          # Vstupní bod aplikace a hlavní smyčka (desktop i Emscripten)
+│   ├── screens.hpp/.cpp  # Stavový automat (DEMO, MENU, SUBMENU, SCREENSAVER) a AppContext
+│   ├── race.hpp/.cpp     # Fyzika jízdy, wheelie, přehřátí motoru, pseudo-3D silnice a HUD
+│   ├── moto.hpp/.cpp     # Data motocyklů, profily tratí, sprity kategorií a konzolová správa
+│   ├── ui.hpp/.cpp       # UI téma, fonty, tlačítka, náhled tratě a otáčkoměr
+│   ├── audio.hpp/.cpp    # Procedurální syntéza zvuku motoru, menu a poruchy
+│   └── assets.hpp/.cpp   # Vyhledávání assetů, CP1250->UTF-8 a načítání .pal/.tex/.bmp
 ├── web/
 │   └── shell.html        # HTML šablona pro Emscripten WebAssembly build
 ├── .github/workflows/

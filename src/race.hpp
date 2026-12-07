@@ -1,0 +1,45 @@
+#pragma once
+#include <vector>
+#include "audio.hpp"
+#include "moto.hpp"
+#include "raylib.h"
+
+// Částice kouře a jisker při přehřátí nebo zničení motoru.
+struct SmokeParticle {
+    float x, y, vx, vy, radius, life, maxLife;
+    Color col;
+};
+
+// Kompletní stav probíhající jízdy na trati.
+struct RaceState {
+    CategorySprites sprites;
+    float rychlost     = 0.0f;  // Aktuální rychlost [km/h]
+    float otacky       = 0.0f;  // Aktuální otáčky motoru [ot/min]
+    int stupen         = 0;     // Zařazený stupeň (0 = neutrál N)
+    int bstupen        = 0;     // Stupeň z minulého snímku (pro detekci přeřazení)
+    bool wheelie       = false; // Jízda po zadním kole
+    float pm           = 0.0f;  // Příčná odchylka motorky od středu silnice (v původních px)
+    float km           = 0.0f;  // Ujetá vzdálenost [km]
+    float roadScroll   = 0.0f;  // Fáze animace pruhů vozovky [0..1)
+    float currentCurve = 0.0f;  // Vyhlazené aktuální zakřivení zatáčky
+    float horizonPan   = 0.0f;  // Horizontální posun slunce a kopců na pozadí
+    double raceStartTime = 0.0;
+    float speedNeutral = 0.0f;  // Setrvačná rychlost při jízdě na neutrál
+
+    std::vector<SmokeParticle> smokeParticles;
+    float neutralMaxRpmTimer = 0.0f; // Čítač přetáčení motoru na neutrál (po 10 s se motor zničí)
+    float smokeSpawnTimer    = 0.0f;
+    bool engineDestroyed     = false;
+};
+
+// Inicializuje stav jízdy, načte VGA paletu a sprity pro zvolenou kategorii motocyklu.
+void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio);
+
+// Aktualizuje fyziku, řízení, wheelie, přehřátí motoru, pozici na trati a zvuk.
+// Vrací true, pokud hráč stiskl ESC a chce se vrátit do detailu motocyklu.
+bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
+                Vector2 mouseHD, float dt, bool soundMuted, EngineAudio& audio);
+
+// Vykreslí oblohu, pseudo-3D vozovku, patníky, motocykl, kouř a spodní přístrojovou desku.
+void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* track,
+              Vector2 mouseHD, bool soundMuted);
