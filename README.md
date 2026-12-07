@@ -66,7 +66,15 @@ Wheelie skončí při uvolnění plynu, při sešlápnutí brzdy bez plynu, pokl
 
 Jde o zjednodušený herní model, nikoli o plnohodnotnou fyzikální simulaci. Pro každý stupeň se vypočítá převodní konstanta z primárního a sekundárního převodu, převodu daného stupně, obvodu kola a rozměru pneumatiky. Detail motocyklu zobrazuje orientační maximální rychlost v každém stupni při použití hodnoty `c_ot`.
 
-Trať je složena z úseků s délkou a zakřivením. Její profil určuje aktuální zakřivení vozovky a tím i směr zatáček. Hráč koriguje směr polohou myši; ve vyšší rychlosti roste vliv zatáčky a odstredivá síla. Při příliš velké odchylce od směru vozovky hra zpomalí motocykl a zruší wheelie.
+Trať je složena z úseků s délkou, proměnlivým zakřivením (zatáčka se může plynule utahovat nebo otevírat) a výškovým sklonem. Vozovka i paralaxní horizont se vykreslují s výhledem dopředu (až 320 m), takže nadcházející zatáčky i převýšení jsou vidět v předstihu:
+
+- **Sklon tratě (do kopce / z kopce):** při jízdě do kopce motor ztrácí tah a je potřeba včas podřadit; při sjezdu z kopce gravitace pomáhá zrychlovat. Aktuální sklon zobrazuje panel vlevo nahoře.
+- **Limity zatáček a přilnavost:** každá zatáčka má podle svého poloměru a kategorie motocyklu doporučenou maximální rychlost. Od 90 % limitu se objevuje jemné chvění na hraně přilnavosti; při překročení limitu postupně roste nedotáčivost (snižuje se účinek řízení a motorka klouže k vnější krajnici), dokud jezdec neubere plyn nebo nepřibrzdí.
+- **Upozornění před zatáčkou:** horní banner sleduje trať až 220 m dopředu a zobrazuje směr, vzdálenost do zatáčky a doporučenou maximální rychlost (azurová = v limitu, oranžová = na hraně, červená = nutno brzdit).
+- **Rozdíly podle kategorie motocyklu (`typ_m`):**
+  - **Silniční (`2`):** nejvyšší povolená rychlost v zatáčkách na asfaltu, ale výrazné zpomalení při vyjetí na trávu.
+  - **Chopper (`1`):** nižší limit rychlosti v ostrých zatáčkách kvůli menšímu náklonu, střední ztráta mimo vozovku.
+  - **Cross (`3`):** o něco nižší limit na asfaltu, ale minimální zpomalení a vibrace při vyjetí mimo vozovku (lze projíždět i přes krajnici).
 
 Ukazatel vzdálenosti, číslo kola a jeho postup vycházejí z délky zvoleného profilu. Hra má pouze sledování trasy; neobsahuje soupeře, cílový čas ani klasické pořadí závodníků.
 

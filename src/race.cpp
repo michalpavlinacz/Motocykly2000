@@ -7,6 +7,27 @@
 
 namespace {
 
+// Vrátí doporučenou maximální rychlost [km/h] pro bezpečný průjezd zatáčkou daného zakřivení.
+// Zohledňuje i kategorii motorky: silniční má nejlepší přilnavost na asfaltu, chopper nejnižší.
+float CalcMaxTurnSpeedKmh(float curvature, int typ_m) {
+    float c = std::abs(curvature);
+    if (c <= 0.15f) return 999.0f;
+    float catMult = 1.08f; // Silniční (typ_m == 2)
+    if (typ_m == 1) catMult = 0.85f;      // Chopper (nižší náklon)
+    else if (typ_m == 3) catMult = 0.94f; // Cross
+    return (78.0f * catMult) / std::sqrt(c);
+}
+
+const char* MotoCategoryLabel(int typ_m) {
+    if (typ_m == 1) return "CHOPPER";
+    if (typ_m == 3) return "CROSS";
+    return "SILNIČNÍ";
+}
+
+int RoundSpeedTo5(float kmh) {
+    return std::max(30, static_cast<int>(std::round(kmh / 5.0f)) * 5);
+}
+
 void SpawnSmoke(RaceState& race, float ox, float oy, Color c, float baseRad,
                 float lifeMax, float vxSpread, float vyMin, float vyMax) {
     if (race.smokeParticles.size() >= 110) return;
@@ -107,19 +128,36 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
                            {450, 20, 380, 46}, 21, UI_BG_DARK, true);
     } else {
         float warnCurve = race.currentCurve;
-        if (std::abs(warnCurve) <= 0.30f && track) {
-            // Pokud jsme na rovince, podíváme se 140 m dopředu, abychom varovali před blížící se zatáčkou.
-            float ahead = track->EvaluateCurvatureAt(race.km + 0.14f);
-            if (std::abs(ahead) > 0.30f) warnCurve = ahead;
+        int warnDistM = 0;
+        if (track) {
+            // Prohlédneme trasu až 220 m dopředu: najdeme nejostřejší zatáčku i vzdálenost jejího začátku.
+            bool inTurnNow = (std::abs(race.currentCurve) > 0.25f);
+            for (float d = 0.01f; d <= 0.22f; d += 0.01f) {
+                float ahead = track->EvaluateCurvatureAt(race.km + d);
+                if (!inTurnNow && warnDistM == 0 && std::abs(ahead) > 0.25f) {
+                    warnDistM = static_cast<int>(std::round(d * 100.0f)) * 10;
+                }
+                if (std::abs(ahead) > std::abs(warnCurve)) warnCurve = ahead;
+            }
         }
-        if (std::abs(warnCurve) > 0.30f) {
+        if (std::abs(warnCurve) > 0.25f) {
+            int maxKmh = RoundSpeedTo5(CalcMaxTurnSpeedKmh(warnCurve, moto.typ_m));
+            bool tooFast = (race.rychlost > static_cast<float>(maxKmh) + 3.0f);
+            bool nearLimit = (race.rychlost > static_cast<float>(maxKmh) * 0.88f);
             bool isSharp = std::abs(warnCurve) > 0.70f;
-            Color bannerCol = isSharp ? Color{230, 57, 70, 235} : Color{245, 158, 11, 225};
-            DrawRectangleRounded({500, 20, 280, 46}, 0.3f, 8, bannerCol);
-            const char* txt = (warnCurve < 0)
-                ? (isSharp ? "<<< OSTRÁ LEVÁ!" : "<<< ZATÁČKA VLEVO")
-                : (isSharp ? "OSTRÁ PRAVÁ! >>>" : "ZATÁČKA VPRAVO >>>");
-            DrawUiTextCentered(txt, {500, 20, 280, 46}, 22, isSharp ? WHITE : UI_BG_DARK, true);
+
+            Color bannerCol = tooFast ? Color{230, 57, 70, 238}
+                            : (nearLimit ? Color{245, 158, 11, 228} : Color{56, 189, 248, 225});
+            Color txtCol = tooFast ? WHITE : UI_BG_DARK;
+
+            DrawRectangleRounded({390, 20, 500, 52}, 0.3f, 8, bannerCol);
+            const char* dirTxt = (warnCurve < 0)
+                ? (isSharp ? "<<< OSTRÁ LEVÁ" : "<<< ZATÁČKA VLEVO")
+                : (isSharp ? "OSTRÁ PRAVÁ >>>" : "ZATÁČKA VPRAVO >>>");
+            const char* fullTxt = (warnDistM > 0)
+                ? TextFormat("%s za %d m  |  MAX %d km/h", dirTxt, warnDistM, maxKmh)
+                : TextFormat("%s!  |  MAX %d km/h", dirTxt, maxKmh);
+            DrawUiTextCentered(fullTxt, {390, 20, 500, 52}, 20, txtCol, true);
         } else if (race.wheelie) {
             DrawRectangleRounded({540, 20, 200, 44}, 0.3f, 8, UI_ACCENT);
             DrawUiTextCentered("WHEELIE!", {540, 20, 200, 44}, 24, WHITE, true);
@@ -148,13 +186,14 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
     DrawUiTextCentered(gearStr, {670, 772, 92, 132}, 64, WHITE, true);
 
     DrawRectangleRounded({820, 748, 432, 184}, 0.12f, 8, UI_CARD_BG);
-    DrawUiText(TextFormat("%s %s", moto.znacka.c_str(), moto.model.c_str()), 844, 768, 28, UI_TEXT_MAIN, true);
+    DrawUiText(TextFormat("%s %s", moto.znacka.c_str(), moto.model.c_str()), 844, 764, 26, UI_TEXT_MAIN, true);
+    DrawUiText(MotoCategoryLabel(moto.typ_m), 844, 794, 16, UI_ACCENT_2, true);
     if (race.engineDestroyed) {
-        DrawUiText("Stav: MOTOR ZNIČEN", 844, 816, 22, UI_ACCENT, true);
-        DrawUiText("R: Restart | ESC: Zpět do menu", 844, 848, 22, UI_TEXT_MUTED);
+        DrawUiText("Stav: MOTOR ZNIČEN", 844, 822, 22, UI_ACCENT, true);
+        DrawUiText("R: Restart | ESC: Zpět do menu", 844, 852, 22, UI_TEXT_MUTED);
     } else {
-        DrawUiText("LMB: Plyn  |  RMB: Brzda", 844, 816, 22, UI_TEXT_MUTED);
-        DrawUiText("W/S: Řazení | SPACE: Na zadní", 844, 848, 22, UI_TEXT_MUTED);
+        DrawUiText("LMB: Plyn  |  RMB: Brzda", 844, 822, 22, UI_TEXT_MUTED);
+        DrawUiText("W/S: Řazení | SPACE: Na zadní", 844, 852, 22, UI_TEXT_MUTED);
     }
     DrawUiText(soundMuted ? "Zvuk: VYPNUTO (M)" : "Zvuk: ZAPNUTO (M)", 844, 888, 22,
                soundMuted ? UI_ACCENT : Color{74, 222, 128, 255}, true);
@@ -406,16 +445,31 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     if (race.rychlost > 0.5f) {
         float steerInput = ((mx - 320.0f) / 36.0f) / (race.wheelie ? 2.2f : 1.0f);
         float centrifugal = race.currentCurve * (race.rychlost / 42.0f);
+
+        // Plynulá ztráta přilnavosti nad limitem zatáčky: místo skokového vyhození roste nedotáčivost
+        // a motorka pozvolna klouže k vnější krajnici, dokud jezdec neubere plyn nebo nepřibrzdí.
+        float maxTurnSpeed = CalcMaxTurnSpeedKmh(race.currentCurve, moto.typ_m);
+        if (maxTurnSpeed < 500.0f && race.rychlost > maxTurnSpeed) {
+            float overRatio = std::clamp((race.rychlost - maxTurnSpeed) / maxTurnSpeed, 0.0f, 0.8f);
+            float gripFactor = 1.0f / (1.0f + overRatio * 2.2f);
+            steerInput *= gripFactor;
+
+            float sign = (race.currentCurve >= 0.0f) ? 1.0f : -1.0f;
+            centrifugal += sign * (overRatio * overRatio * 18.0f + overRatio * 4.5f);
+            if (overRatio > 0.08f) race.wheelie = false;
+        }
+
         race.pm += (steerInput - centrifugal) * dt60;
         race.horizonPan -= race.currentCurve * (race.rychlost / 95.0f) * dt60;
 
-        // Vyjetí na trávu (|pm| > 160) zpomalí motorku a ukončí wheelie.
+        // Vyjetí na trávu (|pm| > 160): crosska projede téměř bez ztráty, silniční výrazně zpomalí.
         if (std::abs(race.pm) > 160.0f) {
-            race.rychlost = std::max(0.0f, race.rychlost - 1.3f * dt60);
+            float grassDrag = (moto.typ_m == 3) ? 0.35f : ((moto.typ_m == 1) ? 1.20f : 1.45f);
+            race.rychlost = std::max(0.0f, race.rychlost - grassDrag * dt60);
             if (race.stupen != 0 && moto.konst[race.stupen] > 0.0f) {
                 race.otacky = race.rychlost / moto.konst[race.stupen];
             }
-            race.wheelie = false;
+            if (moto.typ_m != 3) race.wheelie = false;
         }
         race.pm = std::clamp(race.pm, -320.0f, 320.0f);
     }
@@ -559,8 +613,15 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         }
     }
 
-    int vibX = (race.rychlost > 0.5f) ? GetRandomValue(0, std::abs(race.pm) > 160 ? 8 : 2) : 0;
-    int vibY = (race.rychlost > 0.5f) ? GetRandomValue(0, std::abs(race.pm) > 160 ? 8 : 2) : 0;
+    float maxTurnNow = CalcMaxTurnSpeedKmh(race.currentCurve, moto.typ_m);
+    int vibAmp = 2;
+    if (std::abs(race.pm) > 160.0f) {
+        vibAmp = (moto.typ_m == 3) ? 4 : 8;
+    } else if (maxTurnNow < 500.0f && race.rychlost > maxTurnNow * 0.90f) {
+        vibAmp = 4; // Lehké chvění na hraně přilnavosti
+    }
+    int vibX = (race.rychlost > 0.5f) ? GetRandomValue(0, vibAmp) : 0;
+    int vibY = (race.rychlost > 0.5f) ? GetRandomValue(0, vibAmp) : 0;
 
     DrawEllipse(640 + static_cast<int>(race.pm * 2.0f), 644, race.wheelie ? 44 : 68, 16, {0, 0, 0, 95});
 
