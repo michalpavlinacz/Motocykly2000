@@ -83,16 +83,19 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
         }
     }
 
-    // Levý horní panel s časem, kolem a postupem tratí.
-    DrawRectangleRounded({24, 20, 340, 134}, 0.2f, 8, {15, 18, 24, 190});
+    // Levý horní panel s časem, kolem, postupem tratí a sklonem vozovky.
+    DrawRectangleRounded({24, 20, 355, 138}, 0.2f, 8, {15, 18, 24, 190});
     int elapsed = static_cast<int>(GetTime() - race.raceStartTime);
     DrawUiText(TextFormat("ČAS:   %02d:%02d   |  KOLO %d", elapsed / 60, elapsed % 60, currentLap), 44, 32, 20, UI_TEXT_MAIN, true);
     DrawUiText(TextFormat("TRASA: %.2f km (%.0f%%)", race.km, lapProgress * 100.0f), 44, 60, 20, UI_ACCENT_2);
-    if (track) {
-        DrawUiText(track->name.c_str(), 44, 88, 18, UI_TEXT_MUTED);
-    }
-    DrawRectangleRounded({44, 118, 290, 12}, 0.5f, 4, UI_CARD_BG);
-    DrawRectangleRounded({44, 118, std::max(8.0f, 290.0f * lapProgress), 12}, 0.5f, 4, UI_ACCENT);
+    int slopePct = static_cast<int>(std::round(race.currentSlope * 10.0f));
+    const char* slopeLabel = (slopePct > 1)
+        ? TextFormat("SKLON: +%d%% (DO KOPCE)", slopePct)
+        : (slopePct < -1 ? TextFormat("SKLON: %d%% (Z KOPCE)", slopePct) : "SKLON: 0% (ROVINA)");
+    Color slopeCol = (slopePct > 1) ? Color{245, 158, 11, 255} : (slopePct < -1 ? UI_ACCENT_2 : UI_TEXT_MUTED);
+    DrawUiText(slopeLabel, 44, 88, 18, slopeCol);
+    DrawRectangleRounded({44, 118, 310, 12}, 0.5f, 4, UI_CARD_BG);
+    DrawRectangleRounded({44, 118, std::max(8.0f, 310.0f * lapProgress), 12}, 0.5f, 4, UI_ACCENT);
 
     // Horní stavové bannery (zničení motoru, přehřátí, ostrá zatáčka, wheelie).
     if (race.engineDestroyed) {
@@ -173,6 +176,7 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
     race.km       = 0.0f;
     race.roadScroll = 0.0f;
     race.currentCurve = 0.0f;
+    race.currentSlope = 0.0f;
     race.horizonPan   = 0.0f;
     race.speedNeutral = 0.0f;
     race.neutralMaxRpmTimer = 0.0f;
@@ -221,6 +225,10 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     if (shiftDown) race.stupen--;
     race.stupen = std::clamp(race.stupen, 0, moto.poc_p);
 
+    // Aktuální zakřivení a sklon přímo pod motorkou (plynulost zajišťují samotné úseky tratě).
+    race.currentCurve = track ? track->EvaluateCurvatureAt(race.km) : 0.0f;
+    race.currentSlope = track ? track->EvaluateSlopeAt(race.km) : 0.0f;
+
     bool gasOn = !race.engineDestroyed && lmb && (!rmb || race.wheelie);
     if (gasOn) {
         if (race.stupen == 0) {
@@ -237,6 +245,11 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         race.otacky -= std::max(250.0f, static_cast<float>(moto.max_ot) * 1.8f) * dt;
     } else {
         race.otacky -= 6.0f * 0.45f * dt60;
+    }
+
+    // Vliv sklonu vozovky: do kopce motor ztrácí tah (nutné podřadit), z kopce zrychluje.
+    if (!race.engineDestroyed && race.stupen > 0 && race.rychlost > 1.0f) {
+        race.otacky -= race.currentSlope * 0.42f * plus_ot;
     }
 
     if (rmb && !lmb && race.stupen != 0) {
@@ -268,6 +281,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
             race.otacky = std::clamp(race.otacky, idleRpm, maxNeutralRpm);
 
             if (rmb) race.speedNeutral -= 2.5f * dt60;
+            race.speedNeutral -= race.currentSlope * 0.45f * dt60;
             race.speedNeutral = std::max(0.0f, race.speedNeutral - 0.5f * dt60);
             race.rychlost = race.speedNeutral;
         }
@@ -298,8 +312,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         }
     }
 
-    // Aktuální zakřivení přímo pod motorkou (plynulost zajišťují samotné úseky tratě).
-    race.currentCurve = track ? track->EvaluateCurvatureAt(race.km) : 0.0f;
+    // Aktuální zakřivení je už načteno výše pro výpočet vlivu sklonu.
 
     if (race.rychlost > 0.5f) {
         float steerInput = ((mx - 320.0f) / 36.0f) / (race.wheelie ? 2.2f : 1.0f);
@@ -334,44 +347,76 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
     if (race.rychlost <= 0.5f) poloha = 3;
     if (race.wheelie) poloha = std::clamp(poloha, 2, 4);
 
-    // Obloha, slunce a paralaxní kopce na horizontu.
-    DrawRectangleGradientV(0, 0, VIRT_W, 352, {30, 64, 125, 255}, {125, 185, 235, 255});
-    float sunX = std::fmod(1020.0f + race.horizonPan, static_cast<float>(VIRT_W));
-    if (sunX < 0.0f) sunX += VIRT_W;
-    DrawCircleGradient({sunX, 124.0f}, 84.0f, {255, 250, 200, 255}, {255, 210, 90, 0});
-    for (int h = -1; h <= 4; ++h) {
-        float hx = std::fmod(h * 340.0f + race.horizonPan * 1.3f, 1700.0f);
-        if (hx < -340.0f) hx += 1700.0f;
-        DrawTriangle({hx - 180.0f, 352.0f}, {hx + 180.0f, 352.0f}, {hx, 265.0f + (h % 2) * 25.0f}, {28, 72, 48, 255});
-    }
-
-    DrawRectangleGradientV(0, 352, VIRT_W, 368, {34, 110, 52, 255}, {22, 78, 36, 255});
-
-    // Pseudo-3D vykreslení silnice po vodorovných pruzích s výhledem dopředu (0.32 km před motorku).
+    // Pseudo-3D vykreslení silnice po vodorovných pruzích s výhledem dopředu (0.32 km před motorku)
+    // včetně stoupání a klesání (2.5D výškový profil).
     constexpr int SLICES = 46;
     constexpr float roadTopY = 352.0f;
     constexpr float roadBotY = 720.0f;
-    constexpr float sliceH   = (roadBotY - roadTopY) / SLICES;
     constexpr float kDrawDistKm = 0.32f;
 
-    // Nejprve spočítáme střed silnice odspodu (u motorky) směrem k horizontu,
-    // aby byly blížící se zatáčky vidět v dálce ještě před nájezdem.
-    // Výhled dopředu začíná až od pozice zadního kola motorky (y = 644 -> tBike),
-    // aby vizuální zatáčka pod motorkou přesně odpovídala fyzikální odstředivé síle v race.km.
+    // Výhled dopředu začíná od pozice zadního kola motorky (y = 644 -> tBike),
+    // aby zatáčka i sklon pod motorkou přesně odpovídaly fyzice v race.km.
     constexpr float tBike = (644.0f - roadTopY) / (roadBotY - roadTopY);
     std::array<float, SLICES + 1> centerX{};
+    std::array<float, SLICES + 1> sliceY{};
     centerX[SLICES] = 640.0f;
+    sliceY[SLICES]  = roadBotY;
+
     float ddx = 0.0f;
-    constexpr float kStepScale = 1360.0f / (SLICES * SLICES);
+    float ddy = 0.0f;
+    float hillY = 0.0f;
+    constexpr float kStepScale  = 1360.0f / (SLICES * SLICES);
+    constexpr float kSlopeScale = 190.0f / (SLICES * SLICES);
+
     for (int s = SLICES - 1; s >= 0; --s) {
         float t = static_cast<float>(s) / SLICES;
         float aheadFrac = std::max(0.0f, (tBike - t) / tBike);
         float lookaheadKm = aheadFrac * kDrawDistKm;
-        float effCurv = track ? track->EvaluateCurvatureAt(race.km + lookaheadKm) : race.currentCurve;
+        float effCurv  = track ? track->EvaluateCurvatureAt(race.km + lookaheadKm) : race.currentCurve;
+        float effSlope = track ? track->EvaluateSlopeAt(race.km + lookaheadKm)     : race.currentSlope;
+
         ddx += effCurv * kStepScale;
         centerX[s] = centerX[s + 1] + ddx;
+
+        // Kladný sklon (do kopce) zvedá silnici na obrazovce vzhůru (záporný posun Y).
+        ddy += effSlope * kSlopeScale;
+        hillY -= ddy;
+        float baseY = roadTopY + t * (roadBotY - roadTopY);
+        sliceY[s] = std::min(sliceY[s + 1] - 1.5f, baseY + hillY);
     }
 
+    float horizonY = std::clamp(sliceY[0], 140.0f, 520.0f);
+
+    // Obloha, slunce a paralaxní kopce navázané na dynamickou výšku horizontu.
+    DrawRectangleGradientV(0, 0, VIRT_W, static_cast<int>(horizonY), {30, 64, 125, 255}, {125, 185, 235, 255});
+    float sunX = std::fmod(1020.0f + race.horizonPan, static_cast<float>(VIRT_W));
+    if (sunX < 0.0f) sunX += VIRT_W;
+    DrawCircleGradient({sunX, horizonY - 228.0f}, 84.0f, {255, 250, 200, 255}, {255, 210, 90, 0});
+    for (int h = -1; h <= 4; ++h) {
+        float hx = std::fmod(h * 340.0f + race.horizonPan * 1.3f, 1700.0f);
+        if (hx < -340.0f) hx += 1700.0f;
+        DrawTriangle({hx - 180.0f, horizonY}, {hx + 180.0f, horizonY},
+                     {hx, horizonY - 87.0f + (h % 2) * 25.0f}, {28, 72, 48, 255});
+    }
+
+    DrawRectangleGradientV(0, static_cast<int>(horizonY), VIRT_W,
+                           static_cast<int>(roadBotY - horizonY), {34, 110, 52, 255}, {22, 78, 36, 255});
+
+    // První průchod: pruhy trávy (kreslí se zvlášť před silnicí, aby další pruh trávy
+    // nepřekresloval spodní hranu předchozího pruhu silnice tenkou vodorovnou linkou).
+    for (int s = 0; s < SLICES; ++s) {
+        float tBot = static_cast<float>(s + 1) / SLICES;
+        float dBot = (1.0f - tBot) * (1.0f - tBot);
+        float stripePhase = std::fmod(dBot * 6.0f + race.roadScroll, 1.0f);
+        bool altStripe = (stripePhase < 0.5f);
+
+        Color grassCol = altStripe ? Color{30, 102, 48, 255} : Color{25, 88, 40, 255};
+        float yTop = sliceY[s];
+        float yBot = sliceY[s + 1] + 1.0f;
+        DrawRectangleRec({0.0f, yTop, static_cast<float>(VIRT_W), yBot - yTop}, grassCol);
+    }
+
+    // Druhý průchod: samotná vozovka, krajnice a středová čára.
     for (int s = 0; s < SLICES; ++s) {
         float tTop = static_cast<float>(s) / SLICES;
         float tBot = static_cast<float>(s + 1) / SLICES;
@@ -382,14 +427,11 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         // Užší silnice na horizontu (26 px) dává větší pocit hloubky a dohledu do dálky.
         float halfWTop = 26.0f + tTop * 434.0f;
         float halfWBot = 26.0f + tBot * 434.0f;
-        float yTop = roadTopY + s * sliceH;
-        float yBot = yTop + sliceH + 0.5f;
+        float yTop = sliceY[s];
+        float yBot = sliceY[s + 1] + 0.75f; // Mírný přesah zabrání subpixelovým mezerám mezi trojúhelníky
 
         float stripePhase = std::fmod(dBot * 6.0f + race.roadScroll, 1.0f);
         bool altStripe = (stripePhase < 0.5f);
-
-        Color grassCol = altStripe ? Color{30, 102, 48, 255} : Color{25, 88, 40, 255};
-        DrawRectangle(0, static_cast<int>(yTop), VIRT_W, static_cast<int>(sliceH + 1), grassCol);
 
         Vector2 pTL = {cxTop - halfWTop, yTop};
         Vector2 pTR = {cxTop + halfWTop, yTop};
@@ -411,7 +453,7 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         }
     }
 
-    // Silniční patníky po obou stranách vozovky (kopírují předpočítanou křivku centerX).
+    // Silniční patníky po obou stranách vozovky (kopírují předpočítanou křivku centerX a výšku sliceY).
     float bollardPhase = std::fmod(race.km / 0.08f, 1.0f);
     for (int b = 0; b < 7; ++b) {
         float u = (b + bollardPhase) / 7.0f;
@@ -421,7 +463,7 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         float frac = fIdx - idx0;
         float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
         float halfW = 26.0f + t * 434.0f;
-        float yB = roadTopY + t * (roadBotY - roadTopY);
+        float yB = sliceY[idx0] + (sliceY[idx0 + 1] - sliceY[idx0]) * frac;
         int postW = static_cast<int>(3.0f + t * 9.0f);
         int postH = static_cast<int>(7.0f + t * 35.0f);
         int lx = static_cast<int>(cx - halfW - 12.0f - postW);

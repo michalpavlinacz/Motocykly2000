@@ -28,17 +28,23 @@ struct MotoData {
 // Načte technické údaje motocyklu ze souboru .dat a spočítá převodové konstanty.
 bool LoadMotoData(const std::string& datFile, MotoData& out);
 
-// Úsek tratě definovaný délkou a zakřivením (- = vlevo, 0 = rovinka, + = vpravo).
-// Rozdílné startCurvature a endCurvature umožňují plynulé utažení nebo otevření zatáčky.
+// Úsek tratě definovaný délkou, zakřivením (- = vlevo, 0 = rovinka, + = vpravo)
+// a sklonem (- = z kopce, 0 = rovina, + = do kopce).
+// Rozdílné start/end hodnoty umožňují plynulé změny poloměru i převýšení.
 struct TrackSegment {
     float lengthKm;
     float startCurvature;
     float endCurvature;
+    float startSlope = 0.0f;
+    float endSlope   = 0.0f;
 
     TrackSegment(float len, float curve)
         : lengthKm(len), startCurvature(curve), endCurvature(curve) {}
     TrackSegment(float len, float startCurve, float endCurve)
         : lengthKm(len), startCurvature(startCurve), endCurvature(endCurve) {}
+    TrackSegment(float len, float startCurve, float endCurve, float sSlope, float eSlope)
+        : lengthKm(len), startCurvature(startCurve), endCurvature(endCurve),
+          startSlope(sSlope), endSlope(eSlope) {}
 };
 
 struct TrackInfo {
@@ -52,6 +58,9 @@ struct TrackInfo {
 
     // Vrátí cílové zakřivení vozovky v dané ujeté vzdálenosti (s plynulou změnou v úseku).
     float EvaluateCurvatureAt(float distanceKm) const;
+
+    // Vrátí sklon vozovky v dané ujeté vzdálenosti (> 0 do kopce, < 0 z kopce).
+    float EvaluateSlopeAt(float distanceKm) const;
 };
 
 // Vyhledá soubory tratí (0.bmp, 1.bmp, ...) a přiřadí jim jízdní profily.

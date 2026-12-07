@@ -21,7 +21,8 @@ struct RaceState {
     float pm           = 0.0f;  // Příčná odchylka motorky od středu silnice (v původních px)
     float km           = 0.0f;  // Ujetá vzdálenost [km]
     float roadScroll   = 0.0f;  // Fáze animace pruhů vozovky [0..1)
-    float currentCurve = 0.0f;  // Vyhlazené aktuální zakřivení zatáčky
+    float currentCurve = 0.0f;  // Aktuální zakřivení zatáčky pod motorkou
+    float currentSlope = 0.0f;  // Aktuální sklon vozovky (> 0 do kopce, < 0 z kopce)
     float horizonPan   = 0.0f;  // Horizontální posun slunce a kopců na pozadí
     double raceStartTime = 0.0;
     float speedNeutral = 0.0f;  // Setrvačná rychlost při jízdě na neutrál

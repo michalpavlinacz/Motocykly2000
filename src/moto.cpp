@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -35,6 +36,32 @@ bool LoadMotoData(const std::string& datFile, MotoData& out) {
     return true;
 }
 
+namespace {
+
+// Sdílená pomocná funkce pro plynulou (smoothstep) interpolaci parametru úseku podle ujeté vzdálenosti.
+template <typename Getter>
+float EvaluateTrackField(const TrackInfo& track, float distanceKm, Getter getter) {
+    float totalLen = track.TotalLengthKm();
+    if (totalLen <= 0.0f || track.segments.empty()) return 0.0f;
+
+    float posInLap = std::fmod(distanceKm, totalLen);
+    if (posInLap < 0.0f) posInLap += totalLen;
+
+    float acc = 0.0f;
+    for (const auto& seg : track.segments) {
+        if (posInLap <= acc + seg.lengthKm && seg.lengthKm > 0.0f) {
+            float t = (posInLap - acc) / seg.lengthKm;
+            float smooth = t * t * (3.0f - 2.0f * t);
+            auto [vStart, vEnd] = getter(seg);
+            return vStart + (vEnd - vStart) * smooth;
+        }
+        acc += seg.lengthKm;
+    }
+    return getter(track.segments.back()).second;
+}
+
+} // namespace
+
 float TrackInfo::TotalLengthKm() const {
     float total = 0.0f;
     for (const auto& s : segments) total += s.lengthKm;
@@ -42,23 +69,15 @@ float TrackInfo::TotalLengthKm() const {
 }
 
 float TrackInfo::EvaluateCurvatureAt(float distanceKm) const {
-    float totalLen = TotalLengthKm();
-    if (totalLen <= 0.0f || segments.empty()) return 0.0f;
+    return EvaluateTrackField(*this, distanceKm, [](const TrackSegment& s) {
+        return std::pair<float, float>{s.startCurvature, s.endCurvature};
+    });
+}
 
-    float posInLap = std::fmod(distanceKm, totalLen);
-    if (posInLap < 0.0f) posInLap += totalLen;
-
-    float acc = 0.0f;
-    for (const auto& seg : segments) {
-        if (posInLap <= acc + seg.lengthKm && seg.lengthKm > 0.0f) {
-            float t = (posInLap - acc) / seg.lengthKm;
-            // Smoothstep zajistí plynulý náběh a dojezd bez trhavých zlomů mezi úseky.
-            float smooth = t * t * (3.0f - 2.0f * t);
-            return seg.startCurvature + (seg.endCurvature - seg.startCurvature) * smooth;
-        }
-        acc += seg.lengthKm;
-    }
-    return segments.back().endCurvature;
+float TrackInfo::EvaluateSlopeAt(float distanceKm) const {
+    return EvaluateTrackField(*this, distanceKm, [](const TrackSegment& s) {
+        return std::pair<float, float>{s.startSlope, s.endSlope};
+    });
 }
 
 std::vector<TrackInfo> DiscoverTracks() {
@@ -78,37 +97,37 @@ std::vector<TrackInfo> DiscoverTracks() {
             // Čistá rovinka pro zkoušku maximální rychlosti.
             t.segments = {{4.0f, 0.0f}};
         } else if (i % 3 == 1) {
-            // Okreska: každá zatáčka má plynulý nájezd z rovinky, čitelný průběh a výjezd zpět na rovinku.
+            // Okreska: zatáčky s mírným zvlněným profilem (lehké stoupání a klesání).
             t.segments = {
-                {0.60f,  0.00f},
-                {0.25f,  0.00f,  0.45f}, // Plynulý nájezd do pravé
-                {0.35f,  0.45f,  0.60f}, // Mírné utažení zatáčky
-                {0.25f,  0.60f,  0.00f}, // Výjezd zpět na rovinku
-                {0.45f,  0.00f},
-                {0.25f,  0.00f, -0.68f}, // Nájezd do levé
-                {0.40f, -0.68f, -0.25f}, // Postupné otevření levé zatáčky
-                {0.25f, -0.25f,  0.00f}, // Výjezd zpět na rovinku
-                {0.45f,  0.00f},
-                {0.25f,  0.00f,  0.35f}, // Táhlý rychlý oblouk doprava
-                {0.35f,  0.35f},
-                {0.25f,  0.35f,  0.00f},
+                {0.60f,  0.00f,  0.00f,  0.00f,  0.35f}, // Rovinka přechází do mírného stoupání
+                {0.25f,  0.00f,  0.45f,  0.35f,  0.45f}, // Plynulý nájezd do pravé do kopce
+                {0.35f,  0.45f,  0.60f,  0.45f,  0.10f}, // Mírné utažení přes horizont
+                {0.25f,  0.60f,  0.00f,  0.10f, -0.35f}, // Výjezd a klesání
+                {0.45f,  0.00f,  0.00f, -0.35f, -0.40f}, // Rovinka z kopce
+                {0.25f,  0.00f, -0.68f, -0.40f, -0.20f}, // Nájezd do levé
+                {0.40f, -0.68f, -0.25f, -0.20f,  0.00f}, // Otevření na rovinu
+                {0.25f, -0.25f,  0.00f,  0.00f,  0.00f},
+                {0.45f,  0.00f,  0.00f,  0.00f,  0.25f},
+                {0.25f,  0.00f,  0.35f,  0.25f,  0.25f}, // Táhlý rychlý oblouk doprava
+                {0.35f,  0.35f,  0.35f,  0.25f,  0.00f},
+                {0.25f,  0.35f,  0.00f,  0.00f,  0.00f},
                 {0.35f,  0.00f}
             };
         } else {
-            // Horské serpentiny: výraznější poloměry, ale vždy s přehledným nájezdem, výjezdem a rovinkou mezi nimi.
+            // Horské serpentiny: výrazné stoupání do sedla, pak sjezd z kopce dolů.
             t.segments = {
-                {0.45f,  0.00f},
-                {0.25f,  0.00f,  0.85f}, // Ostrá pravá vracečka
-                {0.30f,  0.85f},
-                {0.25f,  0.85f,  0.00f},
-                {0.30f,  0.00f},
-                {0.25f,  0.00f, -0.45f}, // Levá, která se postupně utahuje
-                {0.35f, -0.45f, -0.85f},
-                {0.25f, -0.85f,  0.00f},
-                {0.30f,  0.00f},
-                {0.25f,  0.00f,  0.50f}, // Rychlejší pravá
-                {0.30f,  0.50f},
-                {0.25f,  0.50f,  0.00f},
+                {0.45f,  0.00f,  0.00f,  0.00f,  0.65f}, // Rozjezd do horského stoupání
+                {0.25f,  0.00f,  0.85f,  0.65f,  0.90f}, // Ostrá pravá vracečka v prudkém stoupání
+                {0.30f,  0.85f,  0.85f,  0.90f,  0.80f},
+                {0.25f,  0.85f,  0.00f,  0.80f,  0.40f},
+                {0.30f,  0.00f,  0.00f,  0.40f,  0.00f}, // Vrcholová rovinka
+                {0.25f,  0.00f, -0.45f,  0.00f, -0.55f}, // Klesání do levé utahující se zatáčky
+                {0.35f, -0.45f, -0.85f, -0.55f, -0.85f},
+                {0.25f, -0.85f,  0.00f, -0.85f, -0.50f},
+                {0.30f,  0.00f,  0.00f, -0.50f, -0.25f}, // Rovinka z kopce
+                {0.25f,  0.00f,  0.50f, -0.25f,  0.00f}, // Rychlejší pravá zpět do údolí
+                {0.30f,  0.50f,  0.50f,  0.00f,  0.00f},
+                {0.25f,  0.50f,  0.00f,  0.00f,  0.00f},
                 {0.30f,  0.00f}
             };
         }
