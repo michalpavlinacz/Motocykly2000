@@ -2,6 +2,7 @@
 #include "assets.hpp"
 #include "ui.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace {
@@ -101,17 +102,25 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
         DrawRectangleRounded({450, 20, 380, 46}, 0.3f, 8, {245, 158, 11, 235});
         DrawUiTextCentered(TextFormat("PŘEHŘÁTÍ MOTORU! %.1f / 10 s", race.neutralMaxRpmTimer),
                            {450, 20, 380, 46}, 21, UI_BG_DARK, true);
-    } else if (std::abs(race.currentCurve) > 0.30f) {
-        bool isSharp = std::abs(race.currentCurve) > 0.70f;
-        Color bannerCol = isSharp ? Color{230, 57, 70, 235} : Color{245, 158, 11, 225};
-        DrawRectangleRounded({500, 20, 280, 46}, 0.3f, 8, bannerCol);
-        const char* txt = (race.currentCurve < 0)
-            ? (isSharp ? "<<< OSTRÁ LEVÁ!" : "<<< ZATÁČKA VLEVO")
-            : (isSharp ? "OSTRÁ PRAVÁ! >>>" : "ZATÁČKA VPRAVO >>>");
-        DrawUiTextCentered(txt, {500, 20, 280, 46}, 22, isSharp ? WHITE : UI_BG_DARK, true);
-    } else if (race.wheelie) {
-        DrawRectangleRounded({540, 20, 200, 44}, 0.3f, 8, UI_ACCENT);
-        DrawUiTextCentered("WHEELIE!", {540, 20, 200, 44}, 24, WHITE, true);
+    } else {
+        float warnCurve = race.currentCurve;
+        if (std::abs(warnCurve) <= 0.30f && track) {
+            // Pokud jsme na rovince, podíváme se 140 m dopředu, abychom varovali před blížící se zatáčkou.
+            float ahead = track->EvaluateCurvatureAt(race.km + 0.14f);
+            if (std::abs(ahead) > 0.30f) warnCurve = ahead;
+        }
+        if (std::abs(warnCurve) > 0.30f) {
+            bool isSharp = std::abs(warnCurve) > 0.70f;
+            Color bannerCol = isSharp ? Color{230, 57, 70, 235} : Color{245, 158, 11, 225};
+            DrawRectangleRounded({500, 20, 280, 46}, 0.3f, 8, bannerCol);
+            const char* txt = (warnCurve < 0)
+                ? (isSharp ? "<<< OSTRÁ LEVÁ!" : "<<< ZATÁČKA VLEVO")
+                : (isSharp ? "OSTRÁ PRAVÁ! >>>" : "ZATÁČKA VPRAVO >>>");
+            DrawUiTextCentered(txt, {500, 20, 280, 46}, 22, isSharp ? WHITE : UI_BG_DARK, true);
+        } else if (race.wheelie) {
+            DrawRectangleRounded({540, 20, 200, 44}, 0.3f, 8, UI_ACCENT);
+            DrawUiTextCentered("WHEELIE!", {540, 20, 200, 44}, 24, WHITE, true);
+        }
     }
 
     // Indikátor polohy myši (řízení) nad spodním panelem.
@@ -289,9 +298,8 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         }
     }
 
-    // Zjištění cílového zakřivení vozovky podle aktuální pozice v okruhu (včetně plynulého utažení/otevření).
-    float targetCurve = track ? track->EvaluateCurvatureAt(race.km) : 0.0f;
-    race.currentCurve += (targetCurve - race.currentCurve) * std::min(1.0f, dt * 4.5f);
+    // Aktuální zakřivení přímo pod motorkou (plynulost zajišťují samotné úseky tratě).
+    race.currentCurve = track ? track->EvaluateCurvatureAt(race.km) : 0.0f;
 
     if (race.rychlost > 0.5f) {
         float steerInput = ((mx - 320.0f) / 36.0f) / (race.wheelie ? 2.2f : 1.0f);
@@ -339,22 +347,41 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
 
     DrawRectangleGradientV(0, 352, VIRT_W, 368, {34, 110, 52, 255}, {22, 78, 36, 255});
 
-    // Pseudo-3D vykreslení silnice po vodorovných pruzích od horizontu dolů.
+    // Pseudo-3D vykreslení silnice po vodorovných pruzích s výhledem dopředu (0.32 km před motorku).
     constexpr int SLICES = 46;
     constexpr float roadTopY = 352.0f;
     constexpr float roadBotY = 720.0f;
     constexpr float sliceH   = (roadBotY - roadTopY) / SLICES;
+    constexpr float kDrawDistKm = 0.32f;
+
+    // Nejprve spočítáme střed silnice odspodu (u motorky) směrem k horizontu,
+    // aby byly blížící se zatáčky vidět v dálce ještě před nájezdem.
+    // Výhled dopředu začíná až od pozice zadního kola motorky (y = 644 -> tBike),
+    // aby vizuální zatáčka pod motorkou přesně odpovídala fyzikální odstředivé síle v race.km.
+    constexpr float tBike = (644.0f - roadTopY) / (roadBotY - roadTopY);
+    std::array<float, SLICES + 1> centerX{};
+    centerX[SLICES] = 640.0f;
+    float ddx = 0.0f;
+    constexpr float kStepScale = 1360.0f / (SLICES * SLICES);
+    for (int s = SLICES - 1; s >= 0; --s) {
+        float t = static_cast<float>(s) / SLICES;
+        float aheadFrac = std::max(0.0f, (tBike - t) / tBike);
+        float lookaheadKm = aheadFrac * kDrawDistKm;
+        float effCurv = track ? track->EvaluateCurvatureAt(race.km + lookaheadKm) : race.currentCurve;
+        ddx += effCurv * kStepScale;
+        centerX[s] = centerX[s + 1] + ddx;
+    }
 
     for (int s = 0; s < SLICES; ++s) {
         float tTop = static_cast<float>(s) / SLICES;
         float tBot = static_cast<float>(s + 1) / SLICES;
-        float dTop = (1.0f - tTop) * (1.0f - tTop);
         float dBot = (1.0f - tBot) * (1.0f - tBot);
 
-        float cxTop = 640.0f + race.currentCurve * 680.0f * dTop;
-        float cxBot = 640.0f + race.currentCurve * 680.0f * dBot;
-        float halfWTop = 110.0f + tTop * 350.0f;
-        float halfWBot = 110.0f + tBot * 350.0f;
+        float cxTop = centerX[s];
+        float cxBot = centerX[s + 1];
+        // Užší silnice na horizontu (26 px) dává větší pocit hloubky a dohledu do dálky.
+        float halfWTop = 26.0f + tTop * 434.0f;
+        float halfWBot = 26.0f + tBot * 434.0f;
         float yTop = roadTopY + s * sliceH;
         float yBot = yTop + sliceH + 0.5f;
 
@@ -373,28 +400,32 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         DrawTriangle(pTL, pBL, pBR, roadCol);
         DrawTriangle(pTL, pBR, pTR, roadCol);
 
-        Color edgeCol = (std::abs(race.currentCurve) > 0.25f && altStripe) ? UI_ACCENT : Color{226, 232, 240, 255};
-        DrawLineEx(pTL, pBL, 3.0f + tBot * 4.0f, edgeCol);
-        DrawLineEx(pTR, pBR, 3.0f + tBot * 4.0f, edgeCol);
+        float sliceLookahead = std::max(0.0f, (tBike - tBot) / tBike) * kDrawDistKm;
+        float sliceCurv = track ? track->EvaluateCurvatureAt(race.km + sliceLookahead) : race.currentCurve;
+        Color edgeCol = (std::abs(sliceCurv) > 0.25f && altStripe) ? UI_ACCENT : Color{226, 232, 240, 255};
+        DrawLineEx(pTL, pBL, 2.5f + tBot * 4.5f, edgeCol);
+        DrawLineEx(pTR, pBR, 2.5f + tBot * 4.5f, edgeCol);
 
         if (altStripe) {
-            DrawLineEx({cxTop, yTop}, {cxBot, yBot}, 2.0f + tBot * 5.0f, {248, 250, 252, 210});
+            DrawLineEx({cxTop, yTop}, {cxBot, yBot}, 1.5f + tBot * 5.5f, {248, 250, 252, 210});
         }
     }
 
-    // Silniční patníky po obou stranách vozovky.
+    // Silniční patníky po obou stranách vozovky (kopírují předpočítanou křivku centerX).
     float bollardPhase = std::fmod(race.km / 0.08f, 1.0f);
-    for (int b = 0; b < 6; ++b) {
-        float u = (b + bollardPhase) / 6.0f;
+    for (int b = 0; b < 7; ++b) {
+        float u = (b + bollardPhase) / 7.0f;
         float t = u * u;
-        float d = (1.0f - t) * (1.0f - t);
-        float cx = 640.0f + race.currentCurve * 680.0f * d;
-        float halfW = 110.0f + t * 350.0f;
+        float fIdx = t * SLICES;
+        int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
+        float frac = fIdx - idx0;
+        float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
+        float halfW = 26.0f + t * 434.0f;
         float yB = roadTopY + t * (roadBotY - roadTopY);
-        int postW = static_cast<int>(4.0f + t * 8.0f);
-        int postH = static_cast<int>(9.0f + t * 33.0f);
-        int lx = static_cast<int>(cx - halfW - 16.0f - postW);
-        int rx = static_cast<int>(cx + halfW + 16.0f);
+        int postW = static_cast<int>(3.0f + t * 9.0f);
+        int postH = static_cast<int>(7.0f + t * 35.0f);
+        int lx = static_cast<int>(cx - halfW - 12.0f - postW);
+        int rx = static_cast<int>(cx + halfW + 12.0f);
         int py = static_cast<int>(yB) - postH;
         DrawRectangle(lx, py, postW, postH, WHITE);
         DrawRectangle(rx, py, postW, postH, WHITE);

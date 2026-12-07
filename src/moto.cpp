@@ -52,7 +52,9 @@ float TrackInfo::EvaluateCurvatureAt(float distanceKm) const {
     for (const auto& seg : segments) {
         if (posInLap <= acc + seg.lengthKm && seg.lengthKm > 0.0f) {
             float t = (posInLap - acc) / seg.lengthKm;
-            return seg.startCurvature + (seg.endCurvature - seg.startCurvature) * t;
+            // Smoothstep zajistí plynulý náběh a dojezd bez trhavých zlomů mezi úseky.
+            float smooth = t * t * (3.0f - 2.0f * t);
+            return seg.startCurvature + (seg.endCurvature - seg.startCurvature) * smooth;
         }
         acc += seg.lengthKm;
     }
@@ -76,26 +78,37 @@ std::vector<TrackInfo> DiscoverTracks() {
             // Čistá rovinka pro zkoušku maximální rychlosti.
             t.segments = {{4.0f, 0.0f}};
         } else if (i % 3 == 1) {
-            // Okreska: kombinace rychlých táhlých oblouků, utahující se pravé a otevírající se levé.
+            // Okreska: každá zatáčka má plynulý nájezd z rovinky, čitelný průběh a výjezd zpět na rovinku.
             t.segments = {
-                {0.70f,  0.00f},
-                {0.45f,  0.22f,  0.72f}, // Utahující se pravá zatáčka
-                {0.50f,  0.00f},
-                {0.45f, -0.78f, -0.20f}, // Ostrá levá, která se postupně otevírá
-                {0.55f,  0.34f},         // Táhlý rychlý oblouk doprava
-                {0.40f, -0.52f},         // Střední levá
+                {0.60f,  0.00f},
+                {0.25f,  0.00f,  0.45f}, // Plynulý nájezd do pravé
+                {0.35f,  0.45f,  0.60f}, // Mírné utažení zatáčky
+                {0.25f,  0.60f,  0.00f}, // Výjezd zpět na rovinku
+                {0.45f,  0.00f},
+                {0.25f,  0.00f, -0.68f}, // Nájezd do levé
+                {0.40f, -0.68f, -0.25f}, // Postupné otevření levé zatáčky
+                {0.25f, -0.25f,  0.00f}, // Výjezd zpět na rovinku
+                {0.45f,  0.00f},
+                {0.25f,  0.00f,  0.35f}, // Táhlý rychlý oblouk doprava
+                {0.35f,  0.35f},
+                {0.25f,  0.35f,  0.00f},
                 {0.35f,  0.00f}
             };
         } else {
-            // Horské serpentiny: proměnlivé poloměry od rychlých pasáží po ostré vracečky.
+            // Horské serpentiny: výraznější poloměry, ale vždy s přehledným nájezdem, výjezdem a rovinkou mezi nimi.
             t.segments = {
                 {0.45f,  0.00f},
-                {0.38f,  0.30f,  1.02f}, // Pravá, která se utáhne do ostré vracečky
-                {0.32f, -0.96f, -0.28f}, // Ostrá levá, která se otevírá na výjezdu
-                {0.42f,  0.28f},         // Rychlý průjezdový oblouk
-                {0.30f, -0.85f},         // Ostrá levá
-                {0.35f,  0.88f,  0.35f}, // Utahující se nájezd, pak otevření
-                {0.35f, -0.45f, -0.90f}, // Levá utahující se před cílem
+                {0.25f,  0.00f,  0.85f}, // Ostrá pravá vracečka
+                {0.30f,  0.85f},
+                {0.25f,  0.85f,  0.00f},
+                {0.30f,  0.00f},
+                {0.25f,  0.00f, -0.45f}, // Levá, která se postupně utahuje
+                {0.35f, -0.45f, -0.85f},
+                {0.25f, -0.85f,  0.00f},
+                {0.30f,  0.00f},
+                {0.25f,  0.00f,  0.50f}, // Rychlejší pravá
+                {0.30f,  0.50f},
+                {0.25f,  0.50f,  0.00f},
                 {0.30f,  0.00f}
             };
         }
