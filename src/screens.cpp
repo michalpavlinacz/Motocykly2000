@@ -3,6 +3,7 @@
 #include "ui.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -99,13 +100,12 @@ void UpdateMenu(AppContext& app, Vector2 mouseHD, Vector2 rawMouse) {
         app.shouldExit = true;
         return;
     }
+#endif
     if (IsUiClicked(kBtnManageMoto, mouseHD)) {
         if (!app.soundMuted) app.audio.Beep(880.0f, 0.045f);
-        SpravaMotocykluKonzole();
-        app.EnterMenu();
+        app.EnterManageMoto();
         return;
     }
-#endif
 
     for (size_t i = 0; i < app.znacky.size(); ++i) {
         Rectangle itemBox = {40, 96.0f + i * 48.0f, 348, 44};
@@ -211,12 +211,7 @@ void DrawMenu(const AppContext& app, Vector2 mouseHD) {
     DrawUiText("5. Wheelie: SPACE nebo z N >65%", 890, 722, 20, UI_ACCENT);
     DrawUiText("F1: Podrobný návod | M: Zvuk", 890, 796, 20, UI_ACCENT_2);
 
-#ifdef __EMSCRIPTEN__
-    DrawRectangleRounded(kBtnManageMoto, 0.2f, 8, UI_CARD_BG);
-    DrawUiTextCentered("WEB EDICE // JEN PRO ČTENÍ", kBtnManageMoto, 22, UI_TEXT_MUTED, true);
-#else
     DrawUiButton(kBtnManageMoto, "Správa motocyklů", mouseHD, UI_CARD_BG, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 26.0f, 0.2f);
-#endif
 
     if (app.showHelpModal) {
         DrawHelpModal();
@@ -419,6 +414,625 @@ void DrawScreensaver(const AppContext& app) {
     DrawUiText(GetTimeString().c_str(), 24, 20, 32, UI_TEXT_MUTED);
 }
 
+// --- Grafická správa motocyklů (přidání / smazání) ---
+
+constexpr int kTireWidths[]   = {100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200};
+constexpr int kTireProfiles[] = {50, 55, 60, 65, 70, 75, 80, 90, 100};
+constexpr int kRimSizes[]     = {15, 16, 17, 18, 19, 21};
+constexpr int kRedRpmOpts[]   = {5000, 6500, 8000, 10000, 12500, 14000};
+constexpr int kMaxRpmOpts[]   = {6500, 8500, 9500, 11500, 13500, 15000};
+
+constexpr Rectangle kMgmtTabAdd     = {570, 14, 210, 44};
+constexpr Rectangle kMgmtTabDelete  = {792, 14, 200, 44};
+constexpr Rectangle kMgmtBtnBack    = {1110, 14, 138, 44};
+constexpr Rectangle kMgmtBtnReset   = {780, 878, 210, 56};
+constexpr Rectangle kMgmtBtnSave    = {1008, 878, 242, 56};
+constexpr Rectangle kMgmtBtnDelDo   = {960, 878, 290, 56};
+
+constexpr Rectangle kFldBrand  = {48, 234, 562, 36};
+constexpr Rectangle kFldModel  = {48, 306, 272, 36};
+constexpr Rectangle kFldStem   = {338, 306, 272, 36};
+constexpr Rectangle kFldRedRpm = {670, 152, 140, 34};
+constexpr Rectangle kFldMaxRpm = {670, 220, 140, 34};
+constexpr Rectangle kFldPrim   = {670, 322, 170, 34};
+constexpr Rectangle kFldSek    = {860, 322, 170, 34};
+constexpr Rectangle kFldInf    = {670, 676, 562, 164};
+
+enum class FieldKind { TEXT, STEM, INT, FLOAT, MULTILINE };
+
+float ParseFloatSafe(const std::string& s, float fallback = 0.0f) {
+    if (s.empty()) return fallback;
+    char* end = nullptr;
+    float v = std::strtof(s.c_str(), &end);
+    return (end == s.c_str()) ? fallback : v;
+}
+
+int ParseIntSafe(const std::string& s, int fallback = 0) {
+    if (s.empty()) return fallback;
+    char* end = nullptr;
+    long v = std::strtol(s.c_str(), &end, 10);
+    return (end == s.c_str()) ? fallback : static_cast<int>(v);
+}
+
+void AppendCodepointUtf8(std::string& s, int cp) {
+    if (cp < 0x80) {
+        s.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        s.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        s.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        s.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        s.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+void PopLastUtf8Char(std::string& s) {
+    while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) {
+        s.pop_back();
+    }
+    if (!s.empty()) s.pop_back();
+}
+
+std::string MakeSlugFromModel(const std::string& model) {
+    std::string out;
+    for (unsigned char c : model) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
+void HandleTextFieldInput(std::string& target, FieldKind kind, size_t maxLen) {
+    int cp = 0;
+    while ((cp = GetCharPressed()) > 0) {
+        if (target.size() >= maxLen) continue;
+        if (kind == FieldKind::INT) {
+            if (cp >= '0' && cp <= '9') target.push_back(static_cast<char>(cp));
+        } else if (kind == FieldKind::FLOAT) {
+            if (cp == ',') cp = '.';
+            if ((cp >= '0' && cp <= '9') || (cp == '.' && target.find('.') == std::string::npos)) {
+                target.push_back(static_cast<char>(cp));
+            }
+        } else if (kind == FieldKind::STEM) {
+            if ((cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z') ||
+                (cp >= '0' && cp <= '9') || cp == '-' || cp == '_') {
+                target.push_back(static_cast<char>(cp));
+            }
+        } else {
+            if (cp >= 32) AppendCodepointUtf8(target, cp);
+        }
+    }
+    if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressedRepeat(KEY_BACKSPACE)) {
+        PopLastUtf8Char(target);
+    }
+    if (kind == FieldKind::MULTILINE && IsKeyPressed(KEY_ENTER) && target.size() + 1 < maxLen) {
+        target.push_back('\n');
+    }
+}
+
+void DrawSelectChip(Rectangle box, const char* label, bool selected, Vector2 mouseHD, float fontSize = 18.0f) {
+    bool hov = IsUiHovered(box, mouseHD);
+    Color bg = selected ? UI_ACCENT_2 : (hov ? UI_CARD_HOVER : Color{22, 26, 35, 255});
+    Color fg = selected ? UI_BG_DARK : UI_TEXT_MAIN;
+    DrawRectangleRounded(box, 0.22f, 6, bg);
+    if (!selected) DrawRectangleLinesEx(box, 1.0f, {55, 65, 85, 255});
+    DrawUiTextCentered(label, box, fontSize, fg, selected);
+}
+
+void DrawTextInputBox(Rectangle box, const std::string& value, const char* placeholder,
+                      bool focused, Vector2 mouseHD, float fontSize = 19.0f) {
+    bool hov = IsUiHovered(box, mouseHD);
+    DrawRectangleRounded(box, 0.16f, 6, {18, 21, 28, 255});
+    DrawRectangleLinesEx(box, focused ? 2.0f : 1.0f,
+                         focused ? UI_ACCENT_2 : (hov ? UI_TEXT_MUTED : Color{55, 65, 85, 255}));
+    bool showCursor = focused && (static_cast<int>(GetTime() * 2.0) % 2 == 0);
+    if (value.empty() && !focused) {
+        DrawUiText(placeholder, box.x + 10.0f, box.y + (box.height - fontSize) * 0.5f, fontSize, UI_TEXT_MUTED);
+    } else {
+        std::string disp = showCursor ? (value + "|") : value;
+        DrawUiText(disp.c_str(), box.x + 10.0f, box.y + (box.height - fontSize) * 0.5f, fontSize, UI_TEXT_MAIN);
+    }
+}
+
+struct BrandChipLayout {
+    Rectangle box;
+    std::string label;
+    bool isCustom = false;
+};
+
+std::vector<BrandChipLayout> BuildBrandChips(const std::vector<std::string>& brands) {
+    std::vector<BrandChipLayout> chips;
+    float x = 48.0f;
+    float y = 150.0f;
+    const float maxX = 610.0f;
+    const float h = 30.0f;
+    for (const auto& b : brands) {
+        float w = std::max(68.0f, MeasureUiText(b.c_str(), 17.0f, true).x + 20.0f);
+        if (x + w > maxX && x > 48.0f) {
+            x = 48.0f;
+            y += 36.0f;
+        }
+        chips.push_back({{x, y, w, h}, b, false});
+        x += w + 6.0f;
+    }
+    float customW = 84.0f;
+    if (x + customW > maxX && x > 48.0f) {
+        x = 48.0f;
+        y += 36.0f;
+    }
+    chips.push_back({{x, y, customW, h}, "+ Jiná", true});
+    return chips;
+}
+
+Rectangle GearFieldRect(int gearIdx) {
+    int col = gearIdx / 4;
+    int row = gearIdx % 4;
+    return {670.0f + col * 290.0f + 30.0f, 462.0f + row * 42.0f, 108.0f, 34.0f};
+}
+
+Rectangle TireWidthRect(int idx) {
+    int row = idx / 6;
+    int col = idx % 6;
+    return {48.0f + col * 94.0f, 502.0f + row * 36.0f, 88.0f, 30.0f};
+}
+
+Rectangle TireProfileRect(int idx) {
+    int row = idx / 5;
+    int col = idx % 5;
+    return {48.0f + col * 114.0f, 604.0f + row * 36.0f, 106.0f, 30.0f};
+}
+
+Rectangle RimSizeRect(int idx) {
+    return {48.0f + idx * 94.0f, 706.0f, 88.0f, 34.0f};
+}
+
+Rectangle RpmChipRect(float y, int idx) {
+    return {820.0f + idx * 69.0f, y, 64.0f, 34.0f};
+}
+
+MotoData BuildMotoFromForm(const ManageMotoState& m) {
+    MotoData d;
+    d.znacka = Trim(m.znacka);
+    d.model = Trim(m.model);
+    d.fileStem = Trim(m.fileStem);
+    d.typ_m = m.typ_m;
+    d.poc_p = m.poc_p;
+    d.prim_p = ParseFloatSafe(m.primStr, 0.0f);
+    d.sek_p = ParseFloatSafe(m.sekStr, 0.0f);
+    d.prevod.resize(m.poc_p);
+    for (int i = 0; i < m.poc_p; ++i) {
+        d.prevod[i] = ParseFloatSafe(m.prevodStr[i], 0.0f);
+    }
+    d.c_ot = ParseIntSafe(m.cOtStr, 0);
+    d.max_ot = ParseIntSafe(m.maxOtStr, 0);
+    d.sirka_pneu = m.sirka_pneu;
+    d.proc_vyska = m.proc_vyska;
+    d.vel_kola = m.vel_kola;
+    if (d.prim_p > 0.0f && d.sek_p > 0.0f) {
+        bool ok = true;
+        for (float p : d.prevod) if (p <= 0.0f) ok = false;
+        if (ok) d.SpoctiKonstanty();
+    }
+    return d;
+}
+
+void RefreshDeleteEntries(ManageMotoState& m) {
+    m.deleteEntries.clear();
+    for (const auto& b : DiscoverBrands()) {
+        for (const auto& mod : DiscoverModels(b)) {
+            m.deleteEntries.push_back({b, mod});
+        }
+    }
+    m.deleteSelectedIdx = -1;
+    m.deleteScroll = 0;
+    m.confirmDelete = false;
+}
+
+void UpdateManageMoto(AppContext& app, Vector2 mouseHD) {
+    app.audio.Update(0.0f, false, !app.soundMuted);
+    ManageMotoState& m = app.manage;
+
+    if (IsKeyPressed(KEY_ESCAPE) || IsUiClicked(kMgmtBtnBack, mouseHD)) {
+        if (!app.soundMuted) app.audio.Beep(440.0f, 0.045f);
+        app.EnterMenu();
+        return;
+    }
+
+    if (IsUiClicked(kMgmtTabAdd, mouseHD)) {
+        m.tab = 0;
+        m.activeField = -1;
+        m.statusMsg.clear();
+        if (!app.soundMuted) app.audio.Beep(880.0f, 0.04f);
+        return;
+    }
+    if (IsUiClicked(kMgmtTabDelete, mouseHD)) {
+        m.tab = 1;
+        m.activeField = -1;
+        m.statusMsg.clear();
+        RefreshDeleteEntries(m);
+        if (!app.soundMuted) app.audio.Beep(880.0f, 0.04f);
+        return;
+    }
+
+    if (m.tab == 1) {
+        float wheel = GetMouseWheelMove();
+        int maxRows = std::max(0, static_cast<int>(m.deleteEntries.size()) - 14);
+        if (wheel != 0.0f) {
+            m.deleteScroll = std::clamp(m.deleteScroll - static_cast<int>(wheel * 2.0f), 0, maxRows);
+        }
+        for (int i = 0; i < 14; ++i) {
+            int idx = m.deleteScroll + i;
+            if (idx >= static_cast<int>(m.deleteEntries.size())) break;
+            Rectangle rowBox = {48, 150.0f + i * 48.0f, 1184, 42};
+            if (IsUiClicked(rowBox, mouseHD)) {
+                m.deleteSelectedIdx = idx;
+                m.confirmDelete = false;
+                m.statusMsg.clear();
+                if (!app.soundMuted) app.audio.Beep(880.0f, 0.035f);
+                return;
+            }
+        }
+        if (m.deleteSelectedIdx >= 0 && m.deleteSelectedIdx < static_cast<int>(m.deleteEntries.size()) &&
+            IsUiClicked(kMgmtBtnDelDo, mouseHD)) {
+            if (!m.confirmDelete) {
+                m.confirmDelete = true;
+                if (!app.soundMuted) app.audio.Beep(660.0f, 0.04f);
+            } else {
+                const auto& sel = m.deleteEntries[m.deleteSelectedIdx];
+                std::string err;
+                if (DeleteMotoFromCatalog(sel.brand, sel.model, err)) {
+                    m.statusMsg = "Smazáno: " + sel.brand + " / " + sel.model;
+                    m.statusIsError = false;
+                    app.znacky = DiscoverBrands();
+                    RefreshDeleteEntries(m);
+                    if (!app.soundMuted) app.audio.Beep(1046.0f, 0.05f);
+                } else {
+                    m.statusMsg = err;
+                    m.statusIsError = true;
+                }
+            }
+        }
+        return;
+    }
+
+    // Tab 0: Přidat motocykl
+    auto chips = BuildBrandChips(app.znacky);
+    for (const auto& c : chips) {
+        if (IsUiClicked(c.box, mouseHD)) {
+            if (c.isCustom) {
+                m.customBrand = true;
+                m.znacka.clear();
+                m.activeField = 0;
+            } else {
+                m.customBrand = false;
+                m.znacka = c.label;
+                m.activeField = -1;
+            }
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.035f);
+            return;
+        }
+    }
+
+    // Kliknutí na textová pole
+    if (IsUiClicked(kFldBrand, mouseHD))  { m.activeField = 0; m.customBrand = true; return; }
+    if (IsUiClicked(kFldModel, mouseHD))  { m.activeField = 1; return; }
+    if (IsUiClicked(kFldStem, mouseHD))   { m.activeField = 2; return; }
+    if (IsUiClicked(kFldPrim, mouseHD))   { m.activeField = 3; return; }
+    if (IsUiClicked(kFldSek, mouseHD))    { m.activeField = 4; return; }
+    if (IsUiClicked(kFldRedRpm, mouseHD)) { m.activeField = 5; return; }
+    if (IsUiClicked(kFldMaxRpm, mouseHD)) { m.activeField = 6; return; }
+    if (IsUiClicked(kFldInf, mouseHD))    { m.activeField = 7; return; }
+    for (int g = 0; g < m.poc_p; ++g) {
+        if (IsUiClicked(GearFieldRect(g), mouseHD)) {
+            m.activeField = 10 + g;
+            return;
+        }
+    }
+
+    // Výběr kategorie (typ_m)
+    for (int t = 1; t <= 3; ++t) {
+        Rectangle box = {48.0f + (t - 1) * 191.0f, 388.0f, 180.0f, 42.0f};
+        if (IsUiClicked(box, mouseHD)) {
+            m.typ_m = t;
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.035f);
+            return;
+        }
+    }
+
+    // Výběr šířky pneu
+    for (int i = 0; i < static_cast<int>(std::size(kTireWidths)); ++i) {
+        if (IsUiClicked(TireWidthRect(i), mouseHD)) {
+            m.sirka_pneu = kTireWidths[i];
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.03f);
+            return;
+        }
+    }
+
+    // Výběr profilu pneu
+    for (int i = 0; i < static_cast<int>(std::size(kTireProfiles)); ++i) {
+        if (IsUiClicked(TireProfileRect(i), mouseHD)) {
+            m.proc_vyska = kTireProfiles[i];
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.03f);
+            return;
+        }
+    }
+
+    // Výběr průměru ráfku
+    for (int i = 0; i < static_cast<int>(std::size(kRimSizes)); ++i) {
+        if (IsUiClicked(RimSizeRect(i), mouseHD)) {
+            m.vel_kola = kRimSizes[i];
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.03f);
+            return;
+        }
+    }
+
+    // Výběr červených a max. otáček
+    for (int i = 0; i < static_cast<int>(std::size(kRedRpmOpts)); ++i) {
+        if (IsUiClicked(RpmChipRect(152.0f, i), mouseHD)) {
+            m.cOtStr = std::to_string(kRedRpmOpts[i]);
+            if (ParseIntSafe(m.maxOtStr) < kRedRpmOpts[i]) {
+                m.maxOtStr = std::to_string(kRedRpmOpts[i] + 1500);
+            }
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.03f);
+            return;
+        }
+    }
+    for (int i = 0; i < static_cast<int>(std::size(kMaxRpmOpts)); ++i) {
+        if (IsUiClicked(RpmChipRect(220.0f, i), mouseHD)) {
+            m.maxOtStr = std::to_string(kMaxRpmOpts[i]);
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.03f);
+            return;
+        }
+    }
+
+    // Výběr počtu stupňů (1..8)
+    for (int g = 1; g <= 8; ++g) {
+        Rectangle box = {670.0f + (g - 1) * 71.0f, 392.0f, 65.0f, 32.0f};
+        if (IsUiClicked(box, mouseHD)) {
+            m.poc_p = g;
+            if (m.activeField >= 10 + g) m.activeField = -1;
+            if (!app.soundMuted) app.audio.Beep(880.0f, 0.035f);
+            return;
+        }
+    }
+
+    // Tlačítko Vymazat formulář
+    if (IsUiClicked(kMgmtBtnReset, mouseHD)) {
+        m = ManageMotoState{};
+        if (!app.znacky.empty()) m.znacka = app.znacky[0];
+        if (!app.soundMuted) app.audio.Beep(523.0f, 0.04f);
+        return;
+    }
+
+    // Tlačítko Uložit motocykl
+    if (IsUiClicked(kMgmtBtnSave, mouseHD)) {
+        MotoData d = BuildMotoFromForm(m);
+        std::string err;
+        if (SaveMotoToCatalog(d, m.infText, err)) {
+            app.znacky = DiscoverBrands();
+            m.statusMsg = "Uloženo: " + d.znacka + " " + d.model + " (připraveno k jízdě v katalogu).";
+            m.statusIsError = false;
+            m.activeField = -1;
+            if (!app.soundMuted) app.audio.Beep(1175.0f, 0.06f);
+        } else {
+            m.statusMsg = err;
+            m.statusIsError = true;
+            if (!app.soundMuted) app.audio.Beep(330.0f, 0.06f);
+        }
+        return;
+    }
+
+    // Klávesnice pro aktivní textové pole
+    if (m.activeField >= 0) {
+        if (IsKeyPressed(KEY_TAB)) {
+            if (m.activeField < 7) m.activeField++;
+            else if (m.activeField == 7) m.activeField = 10;
+            else if (m.activeField < 10 + m.poc_p - 1) m.activeField++;
+            else m.activeField = 0;
+            return;
+        }
+        if (m.activeField != 7 && IsKeyPressed(KEY_ENTER)) {
+            m.activeField = -1;
+            return;
+        }
+        switch (m.activeField) {
+            case 0: HandleTextFieldInput(m.znacka, FieldKind::TEXT, 32); break;
+            case 1: {
+                std::string before = m.model;
+                HandleTextFieldInput(m.model, FieldKind::TEXT, 40);
+                if (m.model != before && !m.stemEditedManually) {
+                    m.fileStem = MakeSlugFromModel(m.model);
+                }
+                break;
+            }
+            case 2: {
+                std::string before = m.fileStem;
+                HandleTextFieldInput(m.fileStem, FieldKind::STEM, 24);
+                if (m.fileStem != before) m.stemEditedManually = !m.fileStem.empty();
+                break;
+            }
+            case 3: HandleTextFieldInput(m.primStr, FieldKind::FLOAT, 10); break;
+            case 4: HandleTextFieldInput(m.sekStr, FieldKind::FLOAT, 10); break;
+            case 5: HandleTextFieldInput(m.cOtStr, FieldKind::INT, 6); break;
+            case 6: HandleTextFieldInput(m.maxOtStr, FieldKind::INT, 6); break;
+            case 7: HandleTextFieldInput(m.infText, FieldKind::MULTILINE, 400); break;
+            default:
+                if (m.activeField >= 10 && m.activeField < 10 + m.poc_p) {
+                    HandleTextFieldInput(m.prevodStr[m.activeField - 10], FieldKind::FLOAT, 10);
+                }
+                break;
+        }
+    }
+}
+
+void DrawManageMoto(const AppContext& app, Vector2 mouseHD) {
+    const ManageMotoState& m = app.manage;
+
+    // Horní lišta
+    DrawRectangle(0, 0, VIRT_W, 72, {15, 18, 24, 255});
+    DrawUiText("MOTOCYKLY 2000 // SPRÁVA KATALOGU", 32, 21, 28, UI_TEXT_MAIN, true);
+
+    DrawUiButton(kMgmtTabAdd, "+ Přidat motocykl", mouseHD,
+                 m.tab == 0 ? UI_ACCENT_2 : UI_CARD_BG, UI_ACCENT_2,
+                 m.tab == 0 ? UI_BG_DARK : UI_TEXT_MAIN, UI_BG_DARK, 20.0f, 0.22f);
+    DrawUiButton(kMgmtTabDelete, "Smazat motocykl", mouseHD,
+                 m.tab == 1 ? UI_ACCENT : UI_CARD_BG, UI_ACCENT,
+                 m.tab == 1 ? WHITE : UI_TEXT_MAIN, WHITE, 20.0f, 0.22f);
+    DrawUiButton(kMgmtBtnBack, "Zpět (ESC)", mouseHD, UI_CARD_BG, UI_CARD_HOVER, UI_TEXT_MAIN, UI_TEXT_MAIN, 20.0f, 0.22f);
+
+    if (m.tab == 1) {
+        DrawRectangleRounded({28, 84, 1224, 776}, 0.03f, 8, UI_CARD_BG);
+        DrawUiText("VYBERTE MOTOCYKL KE SMAZÁNÍ", 48, 104, 22, UI_ACCENT, true);
+        if (m.deleteEntries.empty()) {
+            DrawUiTextCentered("V katalogu nejsou žádné motocykly.", {28, 150, 1224, 650}, 24, UI_TEXT_MUTED);
+        } else {
+            for (int i = 0; i < 14; ++i) {
+                int idx = m.deleteScroll + i;
+                if (idx >= static_cast<int>(m.deleteEntries.size())) break;
+                const auto& e = m.deleteEntries[idx];
+                Rectangle rowBox = {48, 150.0f + i * 48.0f, 1184, 42};
+                bool sel = (idx == m.deleteSelectedIdx);
+                bool hov = IsUiHovered(rowBox, mouseHD);
+                DrawRectangleRounded(rowBox, 0.18f, 6, sel ? UI_ACCENT : (hov ? UI_CARD_HOVER : Color{22, 26, 35, 255}));
+                DrawUiText(TextFormat("%s  /  %s", e.brand.c_str(), e.model.c_str()),
+                           66, rowBox.y + 10.0f, 22, sel ? WHITE : UI_TEXT_MAIN, sel);
+            }
+        }
+        if (!m.statusMsg.empty()) {
+            DrawUiText(m.statusMsg.c_str(), 32, 892, 20, m.statusIsError ? UI_ACCENT : Color{74, 222, 128, 255}, true);
+        }
+        if (m.deleteSelectedIdx >= 0) {
+            const char* btnLabel = m.confirmDelete ? "POTVRDIT SMAZÁNÍ" : "Smazat vybraný";
+            DrawUiButton(kMgmtBtnDelDo, btnLabel, mouseHD, UI_ACCENT, {255, 75, 90, 255}, WHITE, WHITE, 22.0f, 0.22f);
+        }
+        return;
+    }
+
+    // Tab 0: Levá karta (Značka, model, kategorie, zadní kolo)
+    DrawRectangleRounded({28, 84, 602, 776}, 0.03f, 8, UI_CARD_BG);
+    DrawUiText("ZÁKLADNÍ ÚDAJE", 48, 98, 20, UI_ACCENT_2, true);
+    DrawUiText("Značka (vyberte nebo zadejte vlastní):", 48, 126, 17, UI_TEXT_MUTED);
+
+    auto chips = BuildBrandChips(app.znacky);
+    for (const auto& c : chips) {
+        bool sel = c.isCustom ? m.customBrand : (!m.customBrand && ToLower(m.znacka) == ToLower(c.label));
+        DrawSelectChip(c.box, c.label.c_str(), sel, mouseHD, 17.0f);
+    }
+    DrawTextInputBox(kFldBrand, m.znacka, "Zadejte název značky...", m.activeField == 0, mouseHD, 19.0f);
+
+    DrawUiText("Název modelu:", 48, 282, 17, UI_TEXT_MUTED);
+    DrawTextInputBox(kFldModel, m.model, "např. CBR 600 F", m.activeField == 1, mouseHD, 19.0f);
+    DrawUiText("Název složky / souboru:", 338, 282, 17, UI_TEXT_MUTED);
+    DrawTextInputBox(kFldStem, m.fileStem, "např. CBR600F", m.activeField == 2, mouseHD, 19.0f);
+
+    DrawUiText("KATEGORIE MOTOCYKLU", 48, 358, 20, UI_ACCENT_2, true);
+    const char* catLabels[3] = {"1 - Chopper", "2 - Silniční", "3 - Cross"};
+    for (int t = 1; t <= 3; ++t) {
+        Rectangle box = {48.0f + (t - 1) * 191.0f, 388.0f, 180.0f, 42.0f};
+        DrawSelectChip(box, catLabels[t - 1], m.typ_m == t, mouseHD, 19.0f);
+    }
+
+    DrawUiText("ZADNÍ KOLO A PNEUMATIKA", 48, 448, 20, UI_ACCENT_2, true);
+    DrawUiText("Šířka pneumatiky (mm):", 48, 478, 17, UI_TEXT_MUTED);
+    for (int i = 0; i < static_cast<int>(std::size(kTireWidths)); ++i) {
+        DrawSelectChip(TireWidthRect(i), TextFormat("%d", kTireWidths[i]), m.sirka_pneu == kTireWidths[i], mouseHD, 17.0f);
+    }
+    DrawUiText("Profilové číslo (%):", 48, 580, 17, UI_TEXT_MUTED);
+    for (int i = 0; i < static_cast<int>(std::size(kTireProfiles)); ++i) {
+        DrawSelectChip(TireProfileRect(i), TextFormat("%d %%", kTireProfiles[i]), m.proc_vyska == kTireProfiles[i], mouseHD, 17.0f);
+    }
+    DrawUiText("Průměr ráfku (palce):", 48, 682, 17, UI_TEXT_MUTED);
+    for (int i = 0; i < static_cast<int>(std::size(kRimSizes)); ++i) {
+        DrawSelectChip(RimSizeRect(i), TextFormat("%d\"", kRimSizes[i]), m.vel_kola == kRimSizes[i], mouseHD, 18.0f);
+    }
+
+    double obvod = PI * ((m.vel_kola * 2.54 / 100.0) + (2.0 * (m.sirka_pneu / 1000.0) * (m.proc_vyska / 100.0)));
+    DrawRectangleRounded({48, 756, 562, 84}, 0.14f, 6, {22, 26, 35, 255});
+    DrawUiText(TextFormat("Rozměr: %d/%d R%d   |   Obvod kola: %.3f m", m.sirka_pneu, m.proc_vyska, m.vel_kola, obvod),
+               64, 770, 19, UI_TEXT_MAIN, true);
+    DrawUiText(TextFormat("Soubor: data/motocykly/%s/%s/%s.dat",
+                          m.znacka.empty() ? "?" : m.znacka.c_str(),
+                          m.fileStem.empty() ? "?" : m.fileStem.c_str(),
+                          m.fileStem.empty() ? "?" : m.fileStem.c_str()),
+               64, 804, 16, UI_TEXT_MUTED);
+
+    // Tab 0: Pravá karta (Motor, převodovka, popis)
+    DrawRectangleRounded({650, 84, 602, 776}, 0.03f, 8, UI_CARD_BG);
+    DrawUiText("MOTOR A OTÁČKY", 670, 98, 20, UI_ACCENT_2, true);
+
+    DrawUiText("Červené otáčky (ot/min):", 670, 128, 17, UI_TEXT_MUTED);
+    DrawTextInputBox(kFldRedRpm, m.cOtStr, "10000", m.activeField == 5, mouseHD, 19.0f);
+    int curRed = ParseIntSafe(m.cOtStr);
+    for (int i = 0; i < static_cast<int>(std::size(kRedRpmOpts)); ++i) {
+        DrawSelectChip(RpmChipRect(152.0f, i), TextFormat("%.1fk", kRedRpmOpts[i] / 1000.0f),
+                       curRed == kRedRpmOpts[i], mouseHD, 16.0f);
+    }
+
+    DrawUiText("Max. otáčky (ot/min):", 670, 196, 17, UI_TEXT_MUTED);
+    DrawTextInputBox(kFldMaxRpm, m.maxOtStr, "11500", m.activeField == 6, mouseHD, 19.0f);
+    int curMax = ParseIntSafe(m.maxOtStr);
+    for (int i = 0; i < static_cast<int>(std::size(kMaxRpmOpts)); ++i) {
+        DrawSelectChip(RpmChipRect(220.0f, i), TextFormat("%.1fk", kMaxRpmOpts[i] / 1000.0f),
+                       curMax == kMaxRpmOpts[i], mouseHD, 16.0f);
+    }
+
+    DrawUiText("PŘEVODOVKA", 670, 268, 20, UI_ACCENT_2, true);
+    DrawUiText("Primární převod:", 670, 298, 17, UI_TEXT_MUTED);
+    DrawTextInputBox(kFldPrim, m.primStr, "2.00", m.activeField == 3, mouseHD, 19.0f);
+    DrawUiText("Sekundární převod:", 860, 298, 17, UI_TEXT_MUTED);
+    DrawTextInputBox(kFldSek, m.sekStr, "2.00", m.activeField == 4, mouseHD, 19.0f);
+
+    DrawUiText("Počet převodových stupňů:", 670, 368, 17, UI_TEXT_MUTED);
+    for (int g = 1; g <= 8; ++g) {
+        Rectangle box = {670.0f + (g - 1) * 71.0f, 392.0f, 65.0f, 32.0f};
+        DrawSelectChip(box, TextFormat("%d", g), m.poc_p == g, mouseHD, 18.0f);
+    }
+
+    DrawUiText("Převodové poměry a orientační Vmax (při červených ot.):", 670, 436, 17, UI_TEXT_MUTED);
+    MotoData previewMoto = BuildMotoFromForm(m);
+    for (int g = 0; g < m.poc_p; ++g) {
+        Rectangle box = GearFieldRect(g);
+        DrawUiText(TextFormat("%d.", g + 1), box.x - 28.0f, box.y + 7.0f, 19, UI_ACCENT_2, true);
+        DrawTextInputBox(box, m.prevodStr[g], "1.50", m.activeField == 10 + g, mouseHD, 18.0f);
+        float vmax = (g + 1 < static_cast<int>(previewMoto.konst.size())) ? previewMoto.c_ot * previewMoto.konst[g + 1] : 0.0f;
+        DrawUiText(vmax > 0.0f ? TextFormat("%.0f km/h", vmax) : "---",
+                   box.x + box.width + 10.0f, box.y + 8.0f, 17, UI_TEXT_MUTED);
+    }
+
+    DrawUiText("Textový popis (.inf, volitelné):", 670, 652, 17, UI_TEXT_MUTED);
+    DrawRectangleRounded(kFldInf, 0.08f, 6, {18, 21, 28, 255});
+    DrawRectangleLinesEx(kFldInf, m.activeField == 7 ? 2.0f : 1.0f,
+                         m.activeField == 7 ? UI_ACCENT_2 : Color{55, 65, 85, 255});
+    if (m.infText.empty() && m.activeField != 7) {
+        DrawUiText("Klikněte pro zadání popisu motocyklu...", kFldInf.x + 12.0f, kFldInf.y + 12.0f, 18, UI_TEXT_MUTED);
+    } else {
+        std::string infDisp = (m.activeField == 7 && (static_cast<int>(GetTime() * 2.0) % 2 == 0))
+                                  ? (m.infText + "|")
+                                  : m.infText;
+        DrawUiTextWrapped(infDisp, kFldInf.x + 12.0f, kFldInf.y + 10.0f, kFldInf.width - 24.0f, 18, 24, UI_TEXT_MAIN);
+    }
+
+    // Spodní lišta
+    if (!m.statusMsg.empty()) {
+        DrawUiText(m.statusMsg.c_str(), 32, 892, 19, m.statusIsError ? UI_ACCENT : Color{74, 222, 128, 255}, true);
+    } else {
+#ifdef __EMSCRIPTEN__
+        DrawUiText("Web režim: přidané motocykly jsou uloženy v paměti prohlížeče po dobu relace.", 32, 894, 17, UI_TEXT_MUTED);
+#else
+        DrawUiText("Tip: Parametry s modrým zvýrazněním vyberte kliknutím nebo zadejte vlastní hodnotu.", 32, 894, 17, UI_TEXT_MUTED);
+#endif
+    }
+    DrawUiButton(kMgmtBtnReset, "Vymazat", mouseHD, UI_CARD_BG, UI_CARD_HOVER, UI_TEXT_MAIN, UI_TEXT_MAIN, 21.0f, 0.22f);
+    DrawUiButton(kMgmtBtnSave, "Uložit motocykl", mouseHD, UI_ACCENT, {255, 75, 90, 255}, WHITE, WHITE, 22.0f, 0.22f);
+}
+
 } // namespace
 
 void AppContext::EnterMenu() {
@@ -460,6 +1074,13 @@ void AppContext::EnterScreensaver() {
     }
     spColors = {UI_ACCENT, UI_ACCENT_2, {74, 222, 128, 255}};
     state = AppState::SCREENSAVER;
+}
+
+void AppContext::EnterManageMoto() {
+    manage = ManageMotoState{};
+    znacky = DiscoverBrands();
+    if (!znacky.empty()) manage.znacka = znacky[0];
+    state = AppState::MANAGE_MOTO;
 }
 
 void AppContext::Init() {
@@ -526,6 +1147,9 @@ void AppContext::UpdateAndDraw() {
         case AppState::SCREENSAVER:
             UpdateScreensaver(*this, dt);
             break;
+        case AppState::MANAGE_MOTO:
+            UpdateManageMoto(*this, mouseHD);
+            break;
         case AppState::RACE:
             if (UpdateRace(race, currentMoto, activeTrack, mouseHD, dt, soundMuted, audio)) {
                 EnterSubmenu(currentMoto.brandFolder, currentMoto.modelFolder);
@@ -548,6 +1172,7 @@ void AppContext::UpdateAndDraw() {
         case AppState::MENU:        DrawMenu(*this, mouseHD); break;
         case AppState::SUBMENU:     DrawSubmenu(*this, mouseHD); break;
         case AppState::SCREENSAVER: DrawScreensaver(*this); break;
+        case AppState::MANAGE_MOTO: DrawManageMoto(*this, mouseHD); break;
         case AppState::RACE:        DrawRace(race, currentMoto, activeTrack, mouseHD, soundMuted); break;
     }
 
