@@ -6,6 +6,9 @@
 
 // Technické parametry jednoho motocyklu načtené ze souboru .dat.
 struct MotoData {
+    std::string brandFolder;     // Název složky značky (např. "Honda")
+    std::string modelFolder;     // Název složky modelu (např. "CBR600F")
+    std::string modelDir;        // Cesta ke složce modelu (např. "data/motocykly/Honda/CBR600F")
     std::string fileStem;        // Název souboru bez přípony (např. "CBR600F"), slouží k dohledání .inf a .bmp
     std::string znacka;
     std::string model;
@@ -25,8 +28,23 @@ struct MotoData {
     void SpoctiKonstanty();
 };
 
+// Vrátí kořenovou složku s motocykly ("data/motocykly").
+std::string GetMotoRootDir();
+
+// Vyhledá v adresáři soubor s danou příponou (preferuje název odpovídající preferredStem).
+std::string FindMotoFileInDir(const std::string& dir, const std::string& preferredStem, const std::string& extLower);
+
+// Načte seznam značek ze složek v data/motocykly/.
+std::vector<std::string> DiscoverBrands();
+
+// Načte seznam modelů dané značky ze složek v data/motocykly/<brandFolder>/.
+std::vector<std::string> DiscoverModels(const std::string& brandFolder);
+
 // Načte technické údaje motocyklu ze souboru .dat a spočítá převodové konstanty.
 bool LoadMotoData(const std::string& datFile, MotoData& out);
+
+// Načte technické údaje motocyklu ze složky data/motocykly/<brandFolder>/<modelFolder>/.
+bool LoadMotoDataFromFolder(const std::string& brandFolder, const std::string& modelFolder, MotoData& out);
 
 // Speciální prvky na trati (tunel, železniční přejezd).
 enum class TrackFeature { NONE, TUNNEL, CROSSING };

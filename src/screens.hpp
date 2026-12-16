@@ -47,13 +47,14 @@ struct AppContext {
     RaceState race;
     bool soundMuted = false;
     bool showHelpModal = false;
+    bool showParamsModal = false;
 
     void Init();
     void Shutdown();
     void UpdateAndDraw();
 
     void EnterMenu();
-    void EnterSubmenu(const std::string& datFile);
+    void EnterSubmenu(const std::string& brandFolder, const std::string& modelFolder);
     void EnterRace();
     void EnterScreensaver();
 };

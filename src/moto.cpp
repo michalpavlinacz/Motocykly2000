@@ -1,5 +1,6 @@
 #include "moto.hpp"
 #include "assets.hpp"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,64 @@ void MotoData::SpoctiKonstanty() {
     }
 }
 
+std::string GetMotoRootDir() {
+    return "data/motocykly";
+}
+
+std::string FindMotoFileInDir(const std::string& dir, const std::string& preferredStem, const std::string& extLower) {
+    std::error_code ec;
+    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return "";
+    std::string prefLower = ToLower(preferredStem);
+    std::string firstMatch;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        if (ToLower(entry.path().extension().string()) != extLower) continue;
+        if (ToLower(entry.path().stem().string()) == prefLower) {
+            return entry.path().string();
+        }
+        if (firstMatch.empty()) firstMatch = entry.path().string();
+    }
+    return firstMatch;
+}
+
+std::vector<std::string> DiscoverModels(const std::string& brandFolder) {
+    std::vector<std::string> models;
+    std::error_code ec;
+    std::string brandDir = GetMotoRootDir() + "/" + brandFolder;
+    if (!fs::exists(brandDir, ec) || !fs::is_directory(brandDir, ec)) return models;
+
+    for (const auto& entry : fs::directory_iterator(brandDir, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        std::string modelName = entry.path().filename().string();
+        if (!FindMotoFileInDir(entry.path().string(), modelName, ".dat").empty()) {
+            models.push_back(modelName);
+        }
+    }
+    std::sort(models.begin(), models.end(), [](const std::string& a, const std::string& b) {
+        return ToLower(a) < ToLower(b);
+    });
+    return models;
+}
+
+std::vector<std::string> DiscoverBrands() {
+    std::vector<std::string> brands;
+    std::error_code ec;
+    std::string root = GetMotoRootDir();
+    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) return brands;
+
+    for (const auto& entry : fs::directory_iterator(root, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        std::string brandName = entry.path().filename().string();
+        if (!DiscoverModels(brandName).empty()) {
+            brands.push_back(brandName);
+        }
+    }
+    std::sort(brands.begin(), brands.end(), [](const std::string& a, const std::string& b) {
+        return ToLower(a) < ToLower(b);
+    });
+    return brands;
+}
+
 bool LoadMotoData(const std::string& datFile, MotoData& out) {
     std::ifstream f(ResolveAssetPath(datFile));
     if (!f.is_open()) return false;
@@ -33,6 +92,17 @@ bool LoadMotoData(const std::string& datFile, MotoData& out) {
     for (int i = 0; i < out.poc_p; ++i) f >> out.prevod[i];
     f >> out.c_ot >> out.max_ot >> out.typ_m >> out.sirka_pneu >> out.proc_vyska >> out.vel_kola;
     out.SpoctiKonstanty();
+    return true;
+}
+
+bool LoadMotoDataFromFolder(const std::string& brandFolder, const std::string& modelFolder, MotoData& out) {
+    std::string dir = GetMotoRootDir() + "/" + brandFolder + "/" + modelFolder;
+    std::string datPath = FindMotoFileInDir(dir, modelFolder, ".dat");
+    if (datPath.empty()) return false;
+    if (!LoadMotoData(datPath, out)) return false;
+    out.brandFolder = brandFolder;
+    out.modelFolder = modelFolder;
+    out.modelDir = dir;
     return true;
 }
 
@@ -203,18 +273,34 @@ void CategorySprites::Unload() {
 void SpravaMotocykluKonzole() {
     std::cout << "\n=== SPRAVA MOTOCYKLU ===\n1) Pridat motocykl\n2) Smazat motocykl\n3) Zpet\nVolba: ";
     int volba = 0;
-    std::cin >> volba;
+    if (!(std::cin >> volba)) {
+        std::cin.clear();
+        std::cin.ignore(10000, '\n');
+        return;
+    }
     std::cin.ignore(10000, '\n');
 
     if (volba == 1) {
         MotoData m;
         std::string typs;
-        std::cout << "Znacka: "; std::getline(std::cin, m.znacka);
-        std::cout << "Model: "; std::getline(std::cin, m.model);
-        std::cout << "Nazev souboru bez pripony (napr. CBR600F): "; std::getline(std::cin, typs);
+        std::cout << "Znacka (slozka, napr. Yamaha): "; std::getline(std::cin, m.znacka);
+        m.znacka = Trim(m.znacka);
+        std::cout << "Model (zobrazovany nazev, napr. R1): "; std::getline(std::cin, m.model);
+        m.model = Trim(m.model);
+        std::cout << "Nazev slozky a souboru modelu (napr. CBR600F): "; std::getline(std::cin, typs);
+        typs = Trim(typs);
+        if (m.znacka.empty() || m.model.empty() || typs.empty()) {
+            std::cout << "Chyba: Znacka, model i nazev slozky musi byt vyplnene.\n";
+            return;
+        }
+
         std::cout << "Primarni prevod: "; std::cin >> m.prim_p;
         std::cout << "Sekundarni prevod: "; std::cin >> m.sek_p;
         std::cout << "Pocet prevodu: "; std::cin >> m.poc_p;
+        if (m.poc_p <= 0 || m.poc_p > 12) {
+            std::cout << "Neplatny pocet prevodu.\n";
+            return;
+        }
         m.prevod.resize(m.poc_p);
         for (int i = 0; i < m.poc_p; ++i) {
             std::cout << "Prevod " << i + 1 << ": ";
@@ -226,46 +312,77 @@ void SpravaMotocykluKonzole() {
         std::cout << "Sirka pneu (mm): "; std::cin >> m.sirka_pneu;
         std::cout << "Vyska pneu (%): "; std::cin >> m.proc_vyska;
         std::cout << "Rafek (palce): "; std::cin >> m.vel_kola;
+        std::cin.ignore(10000, '\n');
 
-        std::ofstream fw(typs + ".dat");
+        // Pokud uz slozka znacky existuje (bez ohledu na velikost pismen), pouzijeme jeji presny nazev.
+        std::string brandFolder = m.znacka;
+        std::error_code ec;
+        if (fs::exists(GetMotoRootDir(), ec)) {
+            for (const auto& entry : fs::directory_iterator(GetMotoRootDir(), ec)) {
+                if (entry.is_directory(ec) && ToLower(entry.path().filename().string()) == ToLower(m.znacka)) {
+                    brandFolder = entry.path().filename().string();
+                    break;
+                }
+            }
+        }
+
+        fs::path targetDir = fs::path(GetMotoRootDir()) / brandFolder / typs;
+        fs::create_directories(targetDir, ec);
+        if (ec) {
+            std::cout << "Chyba pri vytvareni slozky: " << targetDir.string() << "\n";
+            return;
+        }
+
+        std::ofstream fw(targetDir / (typs + ".dat"));
         fw << m.znacka << "\n" << m.model << "\n" << m.prim_p << "\n" << m.sek_p << "\n" << m.poc_p << "\n";
         for (float p : m.prevod) fw << p << "\n";
         fw << m.c_ot << "\n" << m.max_ot << "\n" << m.typ_m << "\n"
            << m.sirka_pneu << "\n" << m.proc_vyska << "\n" << m.vel_kola << "\n";
         fw.close();
 
-        auto znacky = ReadLines("znacky.ini");
-        bool found = false;
-        for (const auto& z : znacky) if (ToUpper(z) == ToUpper(m.znacka)) found = true;
-        if (!found) {
-            std::ofstream fz(ResolveAssetPath("znacky.ini"), std::ios::app);
-            fz << "\n" << m.znacka;
+        std::cout << "Chcete zadat textovy popis do .inf? (a/n): ";
+        std::string infAns;
+        std::getline(std::cin, infAns);
+        if (!infAns.empty() && (infAns[0] == 'a' || infAns[0] == 'A')) {
+            std::ofstream fi(targetDir / (typs + ".inf"));
+            std::cout << "Zadejte radky popisu (ukoncete prazdnym radkem):\n";
+            std::string line;
+            while (std::getline(std::cin, line)) {
+                if (Trim(line).empty()) break;
+                fi << line << "\n";
+            }
         }
-        std::string zFile = m.znacka + ".txt";
-        auto modely = ReadLines(zFile);
-        found = false;
-        for (const auto& mod : modely) if (ToUpper(mod) == ToUpper(typs)) found = true;
-        if (!found) {
-            std::ofstream fm(ResolveAssetPath(zFile), std::ios::app);
-            if (!modely.empty()) fm << "\n";
-            fm << typs;
-        }
-        std::cout << "Ulozeno.\n";
+
+        std::cout << "Ulozeno do: " << targetDir.string() << "\n"
+                  << "Obrazek muzete pridat jako " << (targetDir / (typs + ".bmp")).string() << "\n";
     } else if (volba == 2) {
-        std::vector<fs::path> dats;
-        for (const auto& e : fs::directory_iterator(".")) {
-            if (ToUpper(e.path().extension().string()) == ".DAT") dats.push_back(e.path());
+        struct MotoEntry { std::string brand; std::string model; };
+        std::vector<MotoEntry> entries;
+        for (const auto& b : DiscoverBrands()) {
+            for (const auto& mod : DiscoverModels(b)) {
+                entries.push_back({b, mod});
+            }
         }
-        for (size_t i = 0; i < dats.size(); ++i) std::cout << i + 1 << ") " << dats[i].stem().string() << "  ";
-        std::cout << "\nCislo ke smazani (0 = zpet): ";
+        if (entries.empty()) {
+            std::cout << "Zadne motocykly nenalezeny.\n";
+            return;
+        }
+        for (size_t i = 0; i < entries.size(); ++i) {
+            std::cout << i + 1 << ") " << entries[i].brand << " / " << entries[i].model << "\n";
+        }
+        std::cout << "Cislo ke smazani (0 = zpet): ";
         int idx = 0;
         std::cin >> idx;
-        if (idx >= 1 && idx <= static_cast<int>(dats.size())) {
-            fs::path p = dats[idx - 1];
-            fs::remove(p);
-            fs::remove(p.replace_extension(".bmp"));
-            fs::remove(p.replace_extension(".inf"));
-            std::cout << "Smazano.\n";
+        if (idx >= 1 && idx <= static_cast<int>(entries.size())) {
+            const auto& sel = entries[idx - 1];
+            std::error_code ec;
+            fs::path modelDir = fs::path(GetMotoRootDir()) / sel.brand / sel.model;
+            fs::remove_all(modelDir, ec);
+            fs::path brandDir = fs::path(GetMotoRootDir()) / sel.brand;
+            if (fs::exists(brandDir, ec) && fs::is_empty(brandDir, ec)) {
+                fs::remove(brandDir, ec);
+            }
+            std::cout << "Smazano: " << sel.brand << " / " << sel.model << "\n";
         }
     }
 }
