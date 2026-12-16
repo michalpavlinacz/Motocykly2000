@@ -107,7 +107,8 @@ struct CategorySprites {
     void Unload();
 };
 
-#ifndef __EMSCRIPTEN__
-// Interaktivní konzolová správa katalogu (přidání / smazání motocyklu) pro desktopový build.
-void SpravaMotocykluKonzole();
-#endif
+// Uloží nový motocykl do katalogu (data/motocykly/<značka>/<fileStem>/), včetně volitelného popisu .inf.
+bool SaveMotoToCatalog(const MotoData& moto, const std::string& infText, std::string& outError);
+
+// Smaže motocykl z katalogu (odstraní složku modelu a případně i prázdnou složku značky).
+bool DeleteMotoFromCatalog(const std::string& brandFolder, const std::string& modelFolder, std::string& outError);
