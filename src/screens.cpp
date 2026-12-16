@@ -21,6 +21,8 @@ constexpr Rectangle kBtnNextModel    = {1080, 316, 152, 36};
 constexpr Rectangle kBtnPrevTrack    = {904, 584, 152, 36};
 constexpr Rectangle kBtnNextTrack    = {1080, 584, 152, 36};
 constexpr Rectangle kBtnStartRace    = {884, 850, 368, 80};
+constexpr Rectangle kBtnMotoParams   = {730, 20, 214, 44};
+constexpr Rectangle kBtnCloseParams  = {490, 790, 300, 56};
 
 void UpdateDemo(AppContext& app) {
     if (app.demoStartTime < 0.0) {
@@ -110,7 +112,7 @@ void UpdateMenu(AppContext& app, Vector2 mouseHD, Vector2 rawMouse) {
         if (IsUiClicked(itemBox, mouseHD)) {
             app.selectedBrandIdx = static_cast<int>(i);
             if (!app.soundMuted) app.audio.Beep(880.0f, 0.04f);
-            app.modelyZnacky = ReadLines(app.znacky[i] + ".txt");
+            app.modelyZnacky = DiscoverModels(app.znacky[i]);
             return;
         }
     }
@@ -120,7 +122,7 @@ void UpdateMenu(AppContext& app, Vector2 mouseHD, Vector2 rawMouse) {
             Rectangle itemBox = {432, 96.0f + l * 48.0f, 404, 44};
             if (IsUiClicked(itemBox, mouseHD)) {
                 if (!app.soundMuted) app.audio.Beep(1046.0f, 0.05f);
-                app.EnterSubmenu(app.modelyZnacky[l] + ".dat");
+                app.EnterSubmenu(app.znacky[app.selectedBrandIdx], app.modelyZnacky[l]);
                 return;
             }
         }
@@ -221,11 +223,79 @@ void DrawMenu(const AppContext& app, Vector2 mouseHD) {
     }
 }
 
+void DrawMotoParamsModal(const MotoData& moto) {
+    DrawRectangle(0, 0, VIRT_W, VIRT_H, {10, 12, 18, 225});
+    DrawRectangleRounded({160, 80, 960, 800}, 0.04f, 10, UI_CARD_BG);
+    DrawRectangleLinesEx({160, 80, 960, 800}, 2.0f, UI_ACCENT_2);
+
+    DrawUiText(TextFormat("PARAMETRY (.DAT) // %s %s", moto.znacka.c_str(), moto.model.c_str()),
+               200, 110, 30, UI_ACCENT_2, true);
+    DrawUiText(TextFormat("Soubor: %s/%s.dat", moto.modelDir.c_str(), moto.fileStem.c_str()),
+               200, 152, 19, UI_TEXT_MUTED);
+
+    const char* typName = (moto.typ_m == 1) ? "1 - Chopper"
+                        : (moto.typ_m == 3) ? "3 - Cross / Enduro"
+                                            : "2 - Silniční / Sportovní";
+    double obvod = PI * ((moto.vel_kola * 2.54 / 100.0) + (2.0 * (moto.sirka_pneu / 1000.0) * (moto.proc_vyska / 100.0)));
+
+    // Levý sloupec: motor, převodovka, kolo
+    DrawUiText("MOTOR A KATEGORIE", 200, 202, 22, UI_ACCENT, true);
+    DrawUiText(TextFormat("Kategorie (typ_m): %s", typName), 200, 236, 20, UI_TEXT_MAIN);
+    DrawUiText(TextFormat("Červené otáčky (c_ot): %d ot/min", moto.c_ot), 200, 266, 20, UI_TEXT_MAIN);
+    DrawUiText(TextFormat("Max. otáčky (max_ot): %d ot/min", moto.max_ot), 200, 296, 20, UI_TEXT_MAIN);
+
+    DrawUiText("PŘEVODY", 200, 348, 22, UI_ACCENT, true);
+    DrawUiText(TextFormat("Primární převod (prim_p): %.3f", moto.prim_p), 200, 382, 20, UI_TEXT_MAIN);
+    DrawUiText(TextFormat("Sekundární převod (sek_p): %.3f", moto.sek_p), 200, 412, 20, UI_TEXT_MAIN);
+    DrawUiText(TextFormat("Počet stupňů (poc_p): %d", moto.poc_p), 200, 442, 20, UI_TEXT_MAIN);
+
+    DrawUiText("ZADNÍ KOLO A PNEU", 200, 494, 22, UI_ACCENT, true);
+    DrawUiText(TextFormat("Šířka pneu: %d mm", moto.sirka_pneu), 200, 528, 20, UI_TEXT_MAIN);
+    DrawUiText(TextFormat("Profil pneu: %d %%", moto.proc_vyska), 200, 558, 20, UI_TEXT_MAIN);
+    DrawUiText(TextFormat("Průměr ráfku: %d\"", moto.vel_kola), 200, 588, 20, UI_TEXT_MAIN);
+    DrawUiText(TextFormat("Obvod kola: %.3f m", obvod), 200, 618, 20, UI_TEXT_MUTED);
+
+    // Pravý sloupec: tabulka rychlostních stupňů
+    DrawUiText("RYCHLOSTNÍ STUPNĚ", 680, 202, 22, UI_ACCENT, true);
+    DrawUiText("Stupeň", 680, 236, 18, UI_TEXT_MUTED, true);
+    DrawUiText("Převod", 770, 236, 18, UI_TEXT_MUTED, true);
+    DrawUiText("Konstanta", 865, 236, 18, UI_TEXT_MUTED, true);
+    DrawUiText("Vmax (c_ot)", 975, 236, 18, UI_TEXT_MUTED, true);
+
+    for (int i = 0; i < moto.poc_p; ++i) {
+        float rowY = 268.0f + i * 32.0f;
+        float konst = (i + 1 < static_cast<int>(moto.konst.size())) ? moto.konst[i + 1] : 0.0f;
+        float vmax = moto.c_ot * konst;
+        DrawUiText(TextFormat("%d.", i + 1), 690, rowY, 20, UI_ACCENT_2, true);
+        DrawUiText(TextFormat("%.3f", moto.prevod[i]), 770, rowY, 20, UI_TEXT_MAIN);
+        DrawUiText(TextFormat("%.5f", konst), 865, rowY, 20, UI_TEXT_MUTED);
+        DrawUiText(TextFormat("%.0f km/h", vmax), 980, rowY, 20, UI_TEXT_MAIN);
+    }
+
+    DrawRectangleRounded(kBtnCloseParams, 0.25f, 8, UI_ACCENT);
+    DrawUiTextCentered("ZAVŘÍT", kBtnCloseParams, 22, WHITE, true);
+}
+
 void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
     app.audio.Update(0.0f, false, !app.soundMuted);
+
+    if (app.showParamsModal) {
+        if (IsKeyPressed(KEY_ESCAPE) || IsMouseButtonPressed(MOUSE_RIGHT_BUTTON) || IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
+            app.showParamsModal = false;
+            if (!app.soundMuted) app.audio.Beep(440.0f, 0.04f);
+        }
+        return;
+    }
+
     if (IsKeyPressed(KEY_ESCAPE) || IsMouseButtonPressed(MOUSE_RIGHT_BUTTON)) {
         if (!app.soundMuted) app.audio.Beep(440.0f, 0.045f);
         app.EnterMenu();
+        return;
+    }
+
+    if (IsUiClicked(kBtnMotoParams, mouseHD)) {
+        app.showParamsModal = true;
+        if (!app.soundMuted) app.audio.Beep(880.0f, 0.04f);
         return;
     }
 
@@ -240,7 +310,7 @@ void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
     if ((prevModel || nextModel) && app.modelyZnacky.size() > 1) {
         int idx = 0;
         for (size_t i = 0; i < app.modelyZnacky.size(); ++i) {
-            if (ToUpper(app.modelyZnacky[i]) == ToUpper(app.currentMoto.fileStem)) {
+            if (ToUpper(app.modelyZnacky[i]) == ToUpper(app.currentMoto.modelFolder)) {
                 idx = static_cast<int>(i);
                 break;
             }
@@ -249,7 +319,7 @@ void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
         if (idx < 0) idx = static_cast<int>(app.modelyZnacky.size()) - 1;
         if (idx >= static_cast<int>(app.modelyZnacky.size())) idx = 0;
         if (!app.soundMuted) app.audio.Beep(740.0f, 0.035f);
-        app.EnterSubmenu(app.modelyZnacky[idx] + ".dat");
+        app.EnterSubmenu(app.currentMoto.brandFolder, app.modelyZnacky[idx]);
         return;
     }
 
@@ -266,6 +336,7 @@ void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
 void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
     DrawRectangle(0, 0, VIRT_W, 84, {15, 18, 24, 255});
     DrawUiText(TextFormat("%s  %s", app.currentMoto.znacka.c_str(), app.currentMoto.model.c_str()), 36, 20, 44, UI_TEXT_MAIN, true);
+    DrawUiButton(kBtnMotoParams, "Parametry (.dat)", mouseHD, UI_CARD_BG, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f, 0.25f);
     DrawUiText("ESC / Pravé tlačítko: Zpět", 970, 31, 22, UI_TEXT_MUTED);
 
     // Levý panel: popis motocyklu ze souboru .inf
@@ -311,6 +382,10 @@ void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
     }
 
     DrawUiButton(kBtnStartRace, "VYRAZIT NA TRAŤ", mouseHD, UI_ACCENT, {255, 75, 90, 255}, WHITE, WHITE, 28.0f, 0.2f);
+
+    if (app.showParamsModal) {
+        DrawMotoParamsModal(app.currentMoto);
+    }
 }
 
 void UpdateScreensaver(AppContext& app, float dt) {
@@ -347,9 +422,10 @@ void DrawScreensaver(const AppContext& app) {
 } // namespace
 
 void AppContext::EnterMenu() {
-    znacky = ReadLines("znacky.ini");
+    znacky = DiscoverBrands();
     selectedBrandIdx = -1;
     modelyZnacky.clear();
+    showParamsModal = false;
     SafeUnloadTexture(menuLogoTex);
     const char* logos[3] = {"yam.bmp", "hanzlik.bmp", "stojka.bmp"};
     menuLogoTex = LoadBmp16(logos[GetRandomValue(0, 2)]);
@@ -357,12 +433,15 @@ void AppContext::EnterMenu() {
     state = AppState::MENU;
 }
 
-void AppContext::EnterSubmenu(const std::string& datFile) {
-    if (!LoadMotoData(datFile, currentMoto)) return;
-    currentInfLines = ReadLines(currentMoto.fileStem + ".inf");
+void AppContext::EnterSubmenu(const std::string& brandFolder, const std::string& modelFolder) {
+    if (!LoadMotoDataFromFolder(brandFolder, modelFolder, currentMoto)) return;
+    std::string infPath = FindMotoFileInDir(currentMoto.modelDir, currentMoto.fileStem, ".inf");
+    currentInfLines = infPath.empty() ? std::vector<std::string>{} : ReadLines(infPath);
     SafeUnloadTexture(subMotoTex);
-    subMotoTex = LoadBmp16(currentMoto.fileStem + ".bmp");
+    std::string bmpPath = FindMotoFileInDir(currentMoto.modelDir, currentMoto.fileStem, ".bmp");
+    subMotoTex = bmpPath.empty() ? Texture2D{0} : LoadBmp16(bmpPath);
     if (!subMotoTex.id) subMotoTex = LoadBmp16("default.bmp");
+    showParamsModal = false;
     state = AppState::SUBMENU;
 }
 
@@ -400,7 +479,7 @@ void AppContext::Init() {
     cam.zoom = 1.0f;
 
     demoTex = LoadBmp16("1dem.bmp");
-    znacky = ReadLines("znacky.ini");
+    znacky = DiscoverBrands();
     idleTimer = GetTime();
     lastMouse = GetMousePosition();
     tracks = DiscoverTracks();
@@ -449,7 +528,7 @@ void AppContext::UpdateAndDraw() {
             break;
         case AppState::RACE:
             if (UpdateRace(race, currentMoto, activeTrack, mouseHD, dt, soundMuted, audio)) {
-                EnterSubmenu(currentMoto.fileStem + ".dat");
+                EnterSubmenu(currentMoto.brandFolder, currentMoto.modelFolder);
             }
             break;
     }

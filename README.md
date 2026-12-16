@@ -208,9 +208,8 @@ Motocykly2000/
 ├── .github/workflows/
 │   └── pages.yml         # Automatický build a nasazení na GitHub Pages
 ├── data/
-│   ├── katalog/          # Seznam značek a modelů
-│   ├── motocykly/        # Technické údaje a popisy motocyklů
-│   ├── grafika/          # Obrázky, textury a palety
+│   ├── motocykly/        # Složky značek a modelů (<Značka>/<Model>/*.dat, *.inf, *.bmp)
+│   ├── grafika/          # Sdílené obrázky, textury a palety
 │   └── trate/            # Podklady tratí
 ├── build_web.bat         # Skript pro lokální sestavení webové verze na Windows
 ├── legacy_dos/           # Archiv původního projektu
