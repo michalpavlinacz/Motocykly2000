@@ -68,11 +68,11 @@ Návrhy jsou seřazeny podle dopadu a návaznosti na současný stav kódu – o
 #### 2.1 Časomíra, kola, rekordy a Ghost (Time Attack)
 - **Aktuální stav:** Jízda nemá startovní/cílovou čáru, neměří časy jednotlivých kol ani neukládá nejlepší výsledky.
 - **Návrh:**
-  - Přidat viditelnou **startovní/cílovou bránu** na `km = 0` se šachovnicí.
-  - Sledovat **aktuální čas kola**, **poslední kolo**, **nejlepší kolo (Best Lap)** a **maximální dosaženou rychlost** v jízdě.
-  - Zavést volitelný režim **Časovka na 3 kola** s přehlednou výsledkovou obrazovkou po dojetí.
-  - Ukládat **tabulku rekordů** podle tratě a modelu/kategorie (lokálně do souboru, na webu do `IDBFS`/`localStorage`).
-  - **Duch (Ghost) nejlepšího kola:** zaznamenávat `(km, pm, poloha)` s nízkou frekvencí (např. 10 Hz) a při dalším pokusu vykreslovat poloprůhledný sprite vlastního rekordu přímo na silnici.
+  - [x] Přidat viditelnou **startovní/cílovou bránu** na `km = 0` se šachovnicí.
+  - [x] Sledovat **aktuální čas kola**, **poslední kolo**, **nejlepší kolo (Best Lap)** a **maximální dosaženou rychlost** v jízdě.
+  - [ ] Zavést volitelný režim **Časovka na 3 kola** s přehlednou výsledkovou obrazovkou po dojetí.
+  - [ ] Ukládat **tabulku rekordů** podle tratě a modelu/kategorie (lokálně do souboru, na webu do `IDBFS`/`localStorage`).
+  - [ ] **Duch (Ghost) nejlepšího kola:** zaznamenávat `(km, pm, poloha)` s nízkou frekvencí (např. 10 Hz) a při dalším pokusu vykreslovat poloprůhledný sprite vlastního rekordu přímo na silnici.
 
 #### 2.2 Externí definice tratí, nová prostředí a šotolina pro Cross
 - **Aktuální stav:** Profily tratí jsou natvrdo v `DiscoverTracks()` ([src/moto.cpp](src/moto.cpp)), přičemž funkce hledá neexistující `0.bmp`.. a okruhy č. 1 a 2 nejsou v `DrawTrackVectorPreview` geometricky uzavřené.
@@ -92,17 +92,17 @@ Návrhy jsou seřazeny podle dopadu a návaznosti na současný stav kódu – o
 ### Fáze 3 – Fyzika, pocit z jízdy, ovládání a audio
 
 #### 3.1 Realističtější pocit ze stopy a fyzikální model (`src/race.cpp`)
-- **Boční posun perspektivy vozovky podle `race.pm`:** Dnes se `race.pm` promítá jen do X pozice spritu motorky, zatímco střed silnice u spodního okraje (`centerX[SLICES]`) zůstává pevně na `640 px`. Posouvání nejbližších pruhů vozovky proti `pm` (klasický pseudo-3D efekt) výrazně zvýší pocit změny jízdní stopy v pruhu.
-- **Vylepšená křivka výkonu, odpor vzduchu a realističtější fyzika:**
-  - **Simulace aerodynamického odporu vzduchu:** Odpor roste se čtvercem rychlosti ($F_{\text{aero}} \propto v^2$) a liší se podle aerodynamiky kategorie `typ_m` (nejnižší u silniční, střední u endura, nejvyšší u chopperu). Motocykl tak nedosáhne nereálných rychlostí (např. 1000 km/h), i když na to má teoreticky převody – maximální rychlost se ustálí tam, kde tah motoru vyrovná odpor vzduchu a sklon tratě.
-  - **Odlišný průběh výkonu pro 3 typy motorů (`typ_m`):**
+- [x] **Boční posun perspektivy vozovky podle `race.pm`:** Dnes se `race.pm` promítá jen do X pozice spritu motorky, zatímco střed silnice u spodního okraje (`centerX[SLICES]`) zůstává pevně na `640 px`. Posouvání nejbližších pruhů vozovky proti `pm` (klasický pseudo-3D efekt) výrazně zvýší pocit změny jízdní stopy v pruhu. *(hotovo v `f1ea0cb`)*
+- [x] **Vylepšená křivka výkonu, odpor vzduchu a realističtější fyzika:** *(hotovo v `f1ea0cb`)*
+  - [x] **Simulace aerodynamického odporu vzduchu:** Odpor roste se čtvercem rychlosti ($F_{\text{aero}} \propto v^2$) a liší se podle aerodynamiky kategorie `typ_m` (nejnižší u silniční, střední u endura, nejvyšší u chopperu). Motocykl tak nedosáhne nereálných rychlostí (např. 1000 km/h), i když na to má teoreticky převody – maximální rychlost se ustálí tam, kde tah motoru vyrovná odpor vzduchu a sklon tratě.
+  - [x] **Odlišný průběh výkonu pro 3 typy motorů (`typ_m`):**
     - *Silniční (`2`):* vlažnější spodek, výrazná výkonová špička ve vyšších otáčkách před červeným polem.
     - *Chopper (`1`):* silný zátah a krouticí moment od nízkých otáček, v horním pásmu výkon rychle vadne.
     - *Cross / Enduro (`3`):* pružný, vyrovnaný průběh se silným středním pásmem pro rychlé reakce na plyn.
-  - **Ukončení wheelie na omezovači:** Při jízdě po zadním kole a dosažení omezovače (`otacky >= c_ot` na zařazený stupeň) motor přestane dál zrychlovat, ztratí tah zvedající přední kolo a motorka přestane jet po zadním (`wheelie = false`). Volitelně doplnit pulzování omezovače (rev-limiter cut) a vliv sklonu tratě či rychlosti na snadnost zvednutí na zadní.
-  - **Hmotnost, setrvačnost, brzdění a chlazení:** Rozdílná setrvačnost podle kategorie `typ_m`, brzdná dráha závislá na povrchu (asfalt vs. tráva) a náklonu, a náporové chlazení motoru za jízdy v `UpdateEngineOverheat` (pomalá jízda do kopce v červeném poli motor zahřívá, vysoká rychlost ho chladí).
-  - **Podřazení do přetočení (over-rev):** Dnes `race.cpp` při podřazení otáčky natvrdo ořízne na `c_ot` a v příštím kroku okamžitě sníží rychlost. Přidat prokluz/zablokování zadního kola s pískáním nebo postupným nárůstem teploty motoru.
-- **Vizuální efekty na trati:** odletující drny/prach na trávě, kouř od zadního kola při ostrém startu nebo brzdění, jemné naklopení kamery v ostrých zatáčkách a světelný kužel v tunelu.
+  - [x] **Ukončení wheelie na omezovači:** Při jízdě po zadním kole a dosažení omezovače (`otacky >= c_ot` na zařazený stupeň) motor přestane dál zrychlovat, ztratí tah zvedající přední kolo a motorka přestane jet po zadním (`wheelie = false`). Volitelně doplnit pulzování omezovače (rev-limiter cut) a vliv sklonu tratě či rychlosti na snadnost zvednutí na zadní.
+  - [ ] **Hmotnost, setrvačnost, brzdění a chlazení:** Rozdílná setrvačnost podle kategorie `typ_m`, brzdná dráha závislá na povrchu (asfalt vs. tráva) a náklonu, a náporové chlazení motoru za jízdy v `UpdateEngineOverheat` (pomalá jízda do kopce v červeném poli motor zahřívá, vysoká rychlost ho chladí).
+  - [x] **Podřazení do přetočení (over-rev):** Při podřazení nad `1.03 × c_ot` dojde ke krátkému prokluzu zadního kola, postupnějšímu zbrzdění, písknutí a zahřátí motoru.
+- [~] **Vizuální efekty na trati:** [x] bílý kouř od zadního kola při ostrém startu (`launchSlip`) a over-rev; [ ] odletující drny/prach na trávě, kouř při brzdění, jemné naklopení kamery v ostrých zatáčkách a světelný kužel v tunelu.
 
 #### 3.2 Alternativní ovládání a pauza ve hře
 - **Aktuální stav:** Ovládání závisí na myši (`LMB`, `RMB`, osa X), což je nepohodlné na touchpadu notebooku nebo na mobilním webu.
@@ -113,9 +113,9 @@ Návrhy jsou seřazeny podle dopadu a návaznosti na současný stav kódu – o
   - **Herní pauza (`P`):** pozastavení času i fyziky během jízdy, s nastavením citlivosti myši, přepínačem ovládání a tlačítkem pro restart.
 
 #### 3.3 Bohatší procedurální zvuk (`src/audio.cpp`)
-- **Rozlišení charakteru motoru podle `typ_m`:** Chopper (hlubší nepravidelný V-twin pulz), Silniční (čistší vysokootáčkový tón), Cross (ostřejší jednoválcový/dvoutaktní zvuk).
-- **Okolní a mechanické zvuky:** cvaknutí převodovky při přeřazení, šustění trávy při vyjetí mimo vozovku, zvuk drncání při přejezdu kolejí, cinkání přejezdu, lehká akustická ozvěna/tlumení v tunelu a šum větru podle rychlosti.
-- **Plynulé obálky (fade-in/fade-out):** odstranění drobného lupnutí při náhlém přechodu tónů v `UpdateIntro` a `Beep`.
+- [x] **Rozlišení charakteru motoru podle `typ_m`:** Chopper (hlubší nepravidelný V-twin pulz), Silniční (čistší vysokootáčkový tón), Cross (ostřejší jednoválcový/dvoutaktní zvuk).
+- [~] **Okolní a mechanické zvuky:** [x] tiché cvaknutí převodovky při přeřazení, šustění trávy při vyjetí mimo vozovku, písknutí zadního kola při over-rev; [ ] zvuk drncání při přejezdu kolejí, cinkání přejezdu, lehká akustická ozvěna/tlumení v tunelu a šum větru podle rychlosti.
+- [ ] **Plynulé obálky (fade-in/fade-out):** odstranění drobného lupnutí při náhlém přechodu tónů v `UpdateIntro` a `Beep`.
 
 #### 3.4 Katalogové filtry, srovnávač a „Retro DOS HUD“
 - **Vyhledávání a filtrování v `MENU`:** filtr podle kategorie (`Vše / Silniční / Chopper / Cross`), rychlé hledání a zobrazení celého názvu modelu z `.dat` namísto samotného názvu složky.

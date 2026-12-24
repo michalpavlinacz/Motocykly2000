@@ -26,11 +26,20 @@ struct RaceState {
     float currentSlope = 0.0f;  // Aktuální sklon vozovky (> 0 do kopce, < 0 z kopce)
     float horizonPan   = 0.0f;  // Horizontální posun slunce a kopců na pozadí
     double raceStartTime = 0.0;
+    int currentLap       = 1;
+    double lapStartTime  = 0.0;
+    double lastLapTime   = 0.0;
+    double bestLapTime   = 0.0;
+    float maxSpeedKmh    = 0.0f;
+    float lapBannerTimer = 0.0f;
+    bool lapBannerIsBest = false;
     float speedNeutral = 0.0f;  // Setrvačná rychlost při jízdě na neutrál
 
     std::vector<SmokeParticle> smokeParticles;
     float neutralMaxRpmTimer = 0.0f; // Čítač přetáčení motoru na neutrál (po 10 s se motor zničí)
     float smokeSpawnTimer    = 0.0f;
+    float launchSmokeTimer   = 0.0f; // Čítač kouře od zadního kola při ostrém startu
+    float overRevTimer       = 0.0f; // Prokluz zadního kola při podřazení do přetočení
     bool engineDestroyed     = false;
 };
 
