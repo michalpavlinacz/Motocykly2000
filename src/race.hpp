@@ -39,8 +39,18 @@ struct RaceState {
     float neutralMaxRpmTimer = 0.0f; // Čítač přetáčení motoru na neutrál (po 10 s se motor zničí)
     float smokeSpawnTimer    = 0.0f;
     float launchSmokeTimer   = 0.0f; // Čítač kouře od zadního kola při ostrém startu
+    float dirtSpawnTimer     = 0.0f; // Čítač drnů a prachu při jízdě po trávě
+    float brakeSmokeTimer    = 0.0f; // Čítač kouře při tvrdém brzdění
     float overRevTimer       = 0.0f; // Prokluz zadního kola při podřazení do přetočení
     bool engineDestroyed     = false;
+
+    bool paused      = false; // Herní pauza (klávesa P)
+    bool autoShift   = true;  // Režim automatického řazení (výchozí zapnuto, klávesa A)
+    float autoShiftCooldown = 0.0f; // Hystereze proti rychlému přepínání stupňů
+    bool useKeySteer = false; // Aktivní řízení klávesnicí (šipky vlevo/vpravo)
+    float keySteer   = 0.0f;  // Plynulé natočení řídítek z klávesnice [-1..1]
+    float lastMouseX = -1.0f; // Poslední pozice myši pro automatické přepnutí ovládání
+    float cameraRoll = 0.0f;  // Jemné naklopení kamery v ostrých zatáčkách [stupně]
 };
 
 // Inicializuje stav jízdy, načte VGA paletu a sprity pro zvolenou kategorii motocyklu.

@@ -102,15 +102,15 @@ Návrhy jsou seřazeny podle dopadu a návaznosti na současný stav kódu – o
   - [x] **Ukončení wheelie na omezovači:** Při jízdě po zadním kole a dosažení omezovače (`otacky >= c_ot` na zařazený stupeň) motor přestane dál zrychlovat, ztratí tah zvedající přední kolo a motorka přestane jet po zadním (`wheelie = false`). Volitelně doplnit pulzování omezovače (rev-limiter cut) a vliv sklonu tratě či rychlosti na snadnost zvednutí na zadní.
   - [ ] **Hmotnost, setrvačnost, brzdění a chlazení:** Rozdílná setrvačnost podle kategorie `typ_m`, brzdná dráha závislá na povrchu (asfalt vs. tráva) a náklonu, a náporové chlazení motoru za jízdy v `UpdateEngineOverheat` (pomalá jízda do kopce v červeném poli motor zahřívá, vysoká rychlost ho chladí).
   - [x] **Podřazení do přetočení (over-rev):** Při podřazení nad `1.03 × c_ot` dojde ke krátkému prokluzu zadního kola, postupnějšímu zbrzdění, písknutí a zahřátí motoru.
-- [~] **Vizuální efekty na trati:** [x] bílý kouř od zadního kola při ostrém startu (`launchSlip`) a over-rev; [ ] odletující drny/prach na trávě, kouř při brzdění, jemné naklopení kamery v ostrých zatáčkách a světelný kužel v tunelu.
+- [x] **Vizuální efekty na trati:** odletující drny/prach na trávě, kouř od zadního kola při ostrém startu (`launchSlip`), over-rev i tvrdém brzdění, jemné naklopení kamery v ostrých zatáčkách a světelný kužel v tunelu.
 
 #### 3.2 Alternativní ovládání a pauza ve hře
 - **Aktuální stav:** Ovládání závisí na myši (`LMB`, `RMB`, osa X), což je nepohodlné na touchpadu notebooku nebo na mobilním webu.
 - **Návrh:**
-  - **Plné klávesnicové ovládání** (např. `A/D` nebo `Šipky vlevo/vpravo` pro plynulé naklánění s automatickým návratem, `W/S` nebo `Up/Down` plyn/brzda, `Q/E` nebo `Shift/Ctrl` řazení).
-  - **Podpora gamepadu** přes vestavěné funkce Raylibu (`IsGamepadAvailable`, analogové páčky a triggery).
-  - **Dotykové ovládání pro web** (virtuální tlačítka plyn/brzda/řazení a náklon prstem nebo gyroskopem pro mobilní prohlížeče).
-  - **Herní pauza (`P`):** pozastavení času i fyziky během jízdy, s nastavením citlivosti myši, přepínačem ovládání a tlačítkem pro restart.
+  - [x] **Klávesnicové ovládání:** šipky vlevo/vpravo pro plynulé naklánění s automatickým návratem (automaticky se přepíná s myší), šipky nahoru/dolů pro plyn a brzdu, `W/S` pro řazení, `A` pro přepínání automatického/manuálního řazení (výchozí automat) a `SPACE` pro wheelie. Ovládání myší zůstává beze změny.
+  - [ ] **Podpora gamepadu** přes vestavěné funkce Raylibu (`IsGamepadAvailable`, analogové páčky a triggery).
+  - [ ] **Dotykové ovládání pro web** (virtuální tlačítka plyn/brzda/řazení a náklon prstem nebo gyroskopem pro mobilní prohlížeče).
+  - [x] **Herní pauza (`P`):** pozastavení času, časomíry kola i fyziky během jízdy, s nápovědou ovládání, restartem (`R`) a návratem do menu (`ESC`).
 
 #### 3.3 Bohatší procedurální zvuk (`src/audio.cpp`)
 - [x] **Rozlišení charakteru motoru podle `typ_m`:** Chopper (hlubší nepravidelný V-twin pulz), Silniční (čistší vysokootáčkový tón), Cross (ostřejší jednoválcový/dvoutaktní zvuk).
