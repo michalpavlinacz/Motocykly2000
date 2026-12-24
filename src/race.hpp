@@ -18,6 +18,7 @@ struct RaceState {
     int stupen         = 0;     // Zařazený stupeň (0 = neutrál N)
     int bstupen        = 0;     // Stupeň z minulého snímku (pro detekci přeřazení)
     bool wheelie       = false; // Jízda po zadním kole
+    bool launchSlip    = false; // Prokluz spojky při ostrém startu z neutrálu
     float pm           = 0.0f;  // Příčná odchylka motorky od středu silnice (v původních px)
     float km           = 0.0f;  // Ujetá vzdálenost [km]
     float roadScroll   = 0.0f;  // Fáze animace pruhů vozovky [0..1)

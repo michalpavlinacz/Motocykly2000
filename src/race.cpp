@@ -92,6 +92,39 @@ void UpdateEngineOverheat(RaceState& race, float dt, bool lmb, float maxNeutralR
     }
 }
 
+// Průběh točivého momentu motoru podle kategorie (1 = Chopper, 2 = Silniční, 3 = Cross/Enduro).
+float CalcEngineTorqueFactor(int typ_m, float rpmRatio) {
+    float r = std::clamp(rpmRatio, 0.0f, 1.0f);
+    if (typ_m == 1) {
+        // Chopper: silný zátah od nízkých otáček, v horním pásmu výkon rychle vadne.
+        if (r <= 0.25f) return 2.4f;
+        if (r <= 0.50f) return 2.2f;
+        if (r <  0.75f) return 1.6f;
+        if (r <  0.875f) return 0.95f;
+        return 0.40f;
+    }
+    if (typ_m == 2) {
+        // Silniční: vlažnější spodek, výrazná výkonová špička ve vyšších otáčkách.
+        if (r <= 0.25f) return 1.3f;
+        if (r <= 0.50f) return 1.6f;
+        if (r <  0.75f) return 2.3f;
+        if (r <  0.875f) return 2.0f;
+        return 0.95f;
+    }
+    // Cross / Enduro: vyrovnaný, pružný průběh se silným středním pásmem.
+    if (r <= 0.25f) return 2.0f;
+    if (r <= 0.50f) return 2.2f;
+    if (r <  0.75f) return 1.9f;
+    if (r <  0.875f) return 1.2f;
+    return 0.50f;
+}
+
+// Kvadratický aerodynamický odpor vzduchu (F_aero ~ v^2) podle čelní plochy kategorie.
+float CalcAeroDragKmh(int typ_m, float speedKmh, float dt60) {
+    float aeroCoeff = (typ_m == 2) ? 0.0000042f : ((typ_m == 1) ? 0.0000085f : 0.0000105f);
+    return aeroCoeff * speedKmh * speedKmh * dt60;
+}
+
 void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* track,
                  Vector2 mouseHD, bool soundMuted) {
     int currentLap = 1;
@@ -326,6 +359,7 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
     race.stupen   = 0;
     race.bstupen  = 0;
     race.wheelie  = false;
+    race.launchSlip = false;
     race.pm       = 0.0f;
     race.km       = 0.0f;
     race.roadScroll = 0.0f;
@@ -369,10 +403,11 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     bool shiftUp   = (lmb && rmbPressed) || IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W);
     bool shiftDown = (rmb && lmbPressed) || IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S);
 
-    // Klasický start na zadní kolo: z neutrálu nad 65 % c_ot rovnou zařadit 1. stupeň.
+    // Klasický start na zadní kolo: z neutrálu nad 65 % c_ot zařadit 1. stupeň (spustí prokluz spojky).
     if (!race.engineDestroyed && race.stupen == 0 && shiftUp && race.otacky > moto.c_ot * 0.65f) {
         race.wheelie = true;
-        race.otacky = moto.c_ot * 0.80f;
+        race.launchSlip = true;
+        race.otacky = std::min(race.otacky, moto.c_ot * 0.72f);
     }
 
     if (shiftUp) race.stupen++;
@@ -388,21 +423,25 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         if (race.stupen == 0) {
             race.otacky += 2.0f * plus_ot;
         } else {
-            // Zjednodušená křivka nárůstu otáček podle zóny a zařazeného stupně.
-            if (race.otacky <= moto.c_ot * 0.25f)      race.otacky += plus_ot * 2.1f / (race.stupen + 1);
-            else if (race.otacky <= moto.c_ot * 0.50f) race.otacky += plus_ot * 1.8f / (race.stupen + 1);
-            else if (race.otacky < moto.c_ot * 0.75f)  race.otacky += plus_ot * 2.1f / (race.stupen + 1);
-            else if (race.otacky < moto.c_ot * 0.875f) race.otacky += plus_ot * 1.4f / (race.stupen + 1);
-            else                                       race.otacky += plus_ot * 0.6f / (race.stupen + 1);
+            float rpmRatio = (moto.c_ot > 0) ? (race.otacky / static_cast<float>(moto.c_ot)) : 0.0f;
+            race.otacky += plus_ot * CalcEngineTorqueFactor(moto.typ_m, rpmRatio) / (race.stupen + 1);
         }
     } else if (race.engineDestroyed) {
         race.otacky -= std::max(250.0f, static_cast<float>(moto.max_ot) * 1.8f) * dt;
+    } else if (race.stupen > 0) {
+        // Brzdění motorem bez plynu: silnější na nižší stupně; z kopce motor stále lehce brzdí.
+        float engineBrake = plus_ot * 0.55f / (race.stupen + 1);
+        float slopeEffect = race.currentSlope * 0.42f * plus_ot;
+        float decel = (race.currentSlope < 0.0f)
+            ? std::max(engineBrake * 0.35f, engineBrake + slopeEffect)
+            : (engineBrake + slopeEffect);
+        race.otacky -= decel;
     } else {
         race.otacky -= 6.0f * 0.45f * dt60;
     }
 
-    // Vliv sklonu vozovky: do kopce motor ztrácí tah (nutné podřadit), z kopce zrychluje.
-    if (!race.engineDestroyed && race.stupen > 0 && race.rychlost > 1.0f) {
+    // Vliv sklonu vozovky pod plynem: do kopce motor ztrácí tah, z kopce pomáhá zrychlovat.
+    if (gasOn && race.stupen > 0 && race.rychlost > 1.0f) {
         race.otacky -= race.currentSlope * 0.42f * plus_ot;
     }
 
@@ -436,19 +475,40 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
 
             if (rmb) race.speedNeutral -= 2.5f * dt60;
             race.speedNeutral -= race.currentSlope * 0.45f * dt60;
-            race.speedNeutral = std::max(0.0f, race.speedNeutral - 0.5f * dt60);
+            race.speedNeutral -= CalcAeroDragKmh(moto.typ_m, race.speedNeutral, dt60);
+            race.speedNeutral = std::max(0.0f, race.speedNeutral - 0.15f * dt60);
             race.rychlost = race.speedNeutral;
         }
     } else {
         if (race.engineDestroyed) {
+            race.launchSlip = false;
             race.rychlost = std::max(0.0f, race.rychlost - (rmb ? 2.0f : 0.45f) * dt60);
             race.otacky = (moto.konst[race.stupen] > 0.0f) ? (race.rychlost / moto.konst[race.stupen]) : 0.0f;
+        } else if (race.launchSlip) {
+            if (race.stupen != 1 || !gasOn || moto.konst[1] <= 0.0f) {
+                race.launchSlip = false;
+                race.otacky = std::clamp(race.otacky, 0.0f, static_cast<float>(moto.c_ot));
+                if (moto.konst[race.stupen] > 0.0f) race.otacky = race.rychlost / moto.konst[race.stupen];
+            } else {
+                // Záběr spojky při ostrém startu: otáčky drží pod zátěží a rychlost plynule dohání převod 1. stupně.
+                race.otacky = std::clamp(race.otacky - 0.85f * plus_ot, moto.c_ot * 0.30f, static_cast<float>(moto.c_ot));
+                float targetSpeed = race.otacky * moto.konst[1];
+                float launchAccel = std::max(0.85f * dt60, plus_ot * moto.konst[1] * 1.45f);
+                race.rychlost = std::max(0.0f, race.rychlost + launchAccel - CalcAeroDragKmh(moto.typ_m, race.rychlost, dt60));
+                if (race.rychlost >= targetSpeed) {
+                    race.rychlost = targetSpeed;
+                    race.launchSlip = false;
+                }
+            }
         } else {
             race.otacky = std::clamp(race.otacky, 0.0f, static_cast<float>(moto.c_ot));
             race.rychlost = race.otacky * moto.konst[race.stupen];
             if (race.bstupen == 0 && race.stupen == 1 && race.rychlost < 10.0f) {
                 race.rychlost = 10.0f;
                 race.otacky = race.rychlost / moto.konst[1];
+            } else if (race.rychlost > 0.5f && moto.konst[race.stupen] > 0.0f) {
+                race.rychlost = std::max(0.0f, race.rychlost - CalcAeroDragKmh(moto.typ_m, race.rychlost, dt60));
+                race.otacky = race.rychlost / moto.konst[race.stupen];
             }
         }
     }
@@ -456,12 +516,14 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     UpdateEngineOverheat(race, dt, lmb, maxNeutralRpm, audio);
 
     if (!race.engineDestroyed && IsKeyPressed(KEY_SPACE) && (race.stupen == 1 || race.stupen == 2) &&
-        lmb && race.otacky > moto.c_ot * 0.30f) {
+        lmb && race.otacky > moto.c_ot * 0.30f && race.otacky < moto.c_ot * 0.98f) {
         race.wheelie = true;
     }
 
     if (race.wheelie) {
-        if ((rmb && !lmb) || !lmb || race.otacky < moto.c_ot * 0.25f || race.stupen == 0 || race.rychlost <= 0.5f) {
+        if ((rmb && !lmb) || !lmb || race.otacky < moto.c_ot * 0.25f ||
+            race.otacky >= moto.c_ot * 0.99f || race.stupen == 0 ||
+            (!race.launchSlip && race.rychlost <= 0.5f)) {
             race.wheelie = false;
         }
     }
@@ -488,10 +550,12 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         race.pm += (steerInput - centrifugal) * dt60;
         race.horizonPan -= race.currentCurve * (race.rychlost / 95.0f) * dt60;
 
-        // Vyjetí na trávu (|pm| > 160): crosska projede téměř bez ztráty, silniční výrazně zpomalí.
+        // Vyjetí na trávu (|pm| > 160): valivý odpor úměrný rychlosti – motorka se vždy rozjede na nižší stupně,
+        // crosska projede terénem svižně, silniční a chopper výrazně zpomalí na nízkou rychlost.
         if (std::abs(race.pm) > 160.0f) {
-            float grassDrag = (moto.typ_m == 3) ? 0.35f : ((moto.typ_m == 1) ? 1.20f : 1.45f);
-            race.rychlost = std::max(0.0f, race.rychlost - grassDrag * dt60);
+            float grassCoeff = (moto.typ_m == 3) ? 0.0022f : ((moto.typ_m == 1) ? 0.0085f : 0.0110f);
+            float grassDrag = grassCoeff * race.rychlost * dt60;
+            race.rychlost = std::max(0.0f, race.rychlost - grassDrag);
             if (race.stupen != 0 && moto.konst[race.stupen] > 0.0f) {
                 race.otacky = race.rychlost / moto.konst[race.stupen];
             }
@@ -530,9 +594,10 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
     constexpr float tBike = (644.0f - roadTopY) / (roadBotY - roadTopY);
     std::array<float, SLICES + 1> centerX{};
     std::array<float, SLICES + 1> sliceY{};
-    centerX[SLICES] = 640.0f;
+    centerX[SLICES] = 640.0f - race.pm * 1.30f;
     sliceY[SLICES]  = roadBotY;
 
+    float curveX = 0.0f;
     float ddx = 0.0f;
     float ddy = 0.0f;
     float hillY = 0.0f;
@@ -548,7 +613,9 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
         float effSlope = track ? track->EvaluateSlopeAt(race.km + lookaheadKm)     : race.currentSlope;
 
         ddx += effCurv * kStepScale;
-        centerX[s] = centerX[s + 1] + ddx;
+        curveX += ddx;
+        // Boční posun perspektivy vozovky proti poloze motorky (u horizontu t = 0 je posun nulový).
+        centerX[s] = 640.0f + curveX - race.pm * 1.30f * t;
 
         // Kladný sklon (do kopce) zvedá silnici na obrazovce vzhůru (záporný posun Y).
         ddy += effSlope * kSlopeScale;
@@ -801,12 +868,15 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
     int vibX = (race.rychlost > 0.5f) ? GetRandomValue(0, vibAmp) : 0;
     int vibY = (race.rychlost > 0.5f) ? GetRandomValue(0, vibAmp) : 0;
 
-    DrawEllipse(640 + static_cast<int>(race.pm * 2.0f), 644, race.wheelie ? 44 : 68, 16, {0, 0, 0, 95});
+    // Protože se vozovka v místě motorky posouvá o -race.pm * 1.30f * tBike, zmenšíme posun spritu tak,
+    // aby relativní poloha motorky vůči středu silnice zůstala přesně race.pm * 2.0f.
+    float bikeDrawPm = race.pm * (1.0f - 0.65f * tBike);
+    DrawEllipse(640 + static_cast<int>(bikeDrawPm * 2.0f), 644, race.wheelie ? 44 : 68, 16, {0, 0, 0, 95});
 
     auto drawMotoScaled = [&](Texture2D tex, int offX, int offY, int vx, int vy) {
         if (!tex.id) return;
         Rectangle src = {0, 0, static_cast<float>(tex.width), static_cast<float>(tex.height)};
-        Rectangle dst = {(offX + race.pm) * 2.0f + vx, offY * 2.0f + vy, tex.width * 2.0f, tex.height * 2.0f};
+        Rectangle dst = {(offX + bikeDrawPm) * 2.0f + vx, offY * 2.0f + vy, tex.width * 2.0f, tex.height * 2.0f};
         DrawTexturePro(tex, src, dst, {0, 0}, 0.0f, WHITE);
     };
 
