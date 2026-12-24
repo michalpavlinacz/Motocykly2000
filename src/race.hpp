@@ -18,6 +18,7 @@ struct RaceState {
     int stupen         = 0;     // Zařazený stupeň (0 = neutrál N)
     int bstupen        = 0;     // Stupeň z minulého snímku (pro detekci přeřazení)
     bool wheelie       = false; // Jízda po zadním kole
+    bool launchSlip    = false; // Prokluz spojky při ostrém startu z neutrálu
     float pm           = 0.0f;  // Příčná odchylka motorky od středu silnice (v původních px)
     float km           = 0.0f;  // Ujetá vzdálenost [km]
     float roadScroll   = 0.0f;  // Fáze animace pruhů vozovky [0..1)
@@ -25,12 +26,31 @@ struct RaceState {
     float currentSlope = 0.0f;  // Aktuální sklon vozovky (> 0 do kopce, < 0 z kopce)
     float horizonPan   = 0.0f;  // Horizontální posun slunce a kopců na pozadí
     double raceStartTime = 0.0;
+    int currentLap       = 1;
+    double lapStartTime  = 0.0;
+    double lastLapTime   = 0.0;
+    double bestLapTime   = 0.0;
+    float maxSpeedKmh    = 0.0f;
+    float lapBannerTimer = 0.0f;
+    bool lapBannerIsBest = false;
     float speedNeutral = 0.0f;  // Setrvačná rychlost při jízdě na neutrál
 
     std::vector<SmokeParticle> smokeParticles;
     float neutralMaxRpmTimer = 0.0f; // Čítač přetáčení motoru na neutrál (po 10 s se motor zničí)
     float smokeSpawnTimer    = 0.0f;
+    float launchSmokeTimer   = 0.0f; // Čítač kouře od zadního kola při ostrém startu
+    float dirtSpawnTimer     = 0.0f; // Čítač drnů a prachu při jízdě po trávě
+    float brakeSmokeTimer    = 0.0f; // Čítač kouře při tvrdém brzdění
+    float overRevTimer       = 0.0f; // Prokluz zadního kola při podřazení do přetočení
     bool engineDestroyed     = false;
+
+    bool paused      = false; // Herní pauza (klávesa P)
+    bool autoShift   = true;  // Režim automatického řazení (výchozí zapnuto, klávesa A)
+    float autoShiftCooldown = 0.0f; // Hystereze proti rychlému přepínání stupňů
+    bool useKeySteer = false; // Aktivní řízení klávesnicí (šipky vlevo/vpravo)
+    float keySteer   = 0.0f;  // Plynulé natočení řídítek z klávesnice [-1..1]
+    float lastMouseX = -1.0f; // Poslední pozice myši pro automatické přepnutí ovládání
+    float cameraRoll = 0.0f;  // Jemné naklopení kamery v ostrých zatáčkách [stupně]
 };
 
 // Inicializuje stav jízdy, načte VGA paletu a sprity pro zvolenou kategorii motocyklu.
