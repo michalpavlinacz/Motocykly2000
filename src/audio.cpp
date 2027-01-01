@@ -19,7 +19,8 @@ void EngineAudio::Close() {
 
 void EngineAudio::Beep(float hz, float duration) {
     beepHz = hz;
-    beepTimeLeft = duration;
+    beepTotal = std::max(0.015f, duration);
+    beepTimeLeft = beepTotal;
 }
 
 void EngineAudio::TriggerShiftClunk() {
@@ -33,6 +34,11 @@ void EngineAudio::TriggerOverRevSkid(float duration) {
     overRevSkidPhase = 0.0f;
 }
 
+void EngineAudio::TriggerCrossingBump() {
+    crossingBumpTimeLeft = crossingBumpTotal;
+    crossingBumpPhase = 0.0f;
+}
+
 void EngineAudio::TriggerBreakdown() {
     breakdownTimeLeft = breakdownTotal;
     breakdownPhase = 0.0f;
@@ -42,7 +48,16 @@ void EngineAudio::ResetBreakdown() {
     breakdownTimeLeft = 0.0f;
     shiftClunkTimeLeft = 0.0f;
     overRevSkidTimeLeft = 0.0f;
+    crossingBumpTimeLeft = 0.0f;
+    crossingBellTimer = 0.0f;
+    trainRumbleFilter = 0.0f;
+    trainHornTimer = 0.0f;
     grassFilter = 0.0f;
+    windFilter = 0.0f;
+    tunnelBlend = 0.0f;
+    tunnelLowpass = 0.0f;
+    std::fill(echoBuf, echoBuf + kEchoSamples, 0.0f);
+    echoIdx = 0;
 }
 
 float EngineAudio::NextNoise() {
@@ -54,13 +69,17 @@ float EngineAudio::NextNoise() {
 }
 
 void EngineAudio::Update(float rpm, bool throttle, bool enabled,
-                         int typ_m, bool grass, float speed) {
+                         int typ_m, bool grass, float speed,
+                         bool tunnel, bool crossing, bool train) {
     if (!active) return;
     currentRpm = enabled ? rpm : 0.0f;
     throttleOpen = throttle;
     motoType = typ_m;
     onGrass = enabled && grass;
     speedKmh = speed;
+    inTunnel = enabled && tunnel;
+    nearCrossing = enabled && crossing;
+    trainPassing = enabled && train;
 
     constexpr float kSampleRate = 44100.0f;
     constexpr float kInvRate = 1.0f / kSampleRate;
@@ -69,6 +88,8 @@ void EngineAudio::Update(float rpm, bool throttle, bool enabled,
         short samples[AUDIO_BUF_FRAMES];
         for (int i = 0; i < AUDIO_BUF_FRAMES; ++i) {
             float out = 0.0f;
+            float targetTunnel = inTunnel ? 1.0f : 0.0f;
+            tunnelBlend += (targetTunnel - tunnelBlend) * 0.0040f;
 
             if (breakdownTimeLeft > 0.0f && enabled) {
                 float progress = 1.0f - (breakdownTimeLeft / breakdownTotal);
@@ -82,10 +103,15 @@ void EngineAudio::Update(float rpm, bool throttle, bool enabled,
                 float sputter = (std::sin(progress * 45.0f) > 0.0f || progress < 0.25f) ? 1.0f : 0.25f;
                 out = (clunk * 0.45f + hiss * 0.55f) * sputter * 0.75f;
             } else if (beepTimeLeft > 0.0f && enabled) {
+                // Plynulá obálka fade-in (~4 ms) / fade-out (~8 ms) proti lupání při přechodu tónů.
+                float elapsed = beepTotal - beepTimeLeft;
+                float envIn = std::min(1.0f, elapsed / 0.004f);
+                float envOut = std::min(1.0f, beepTimeLeft / 0.008f);
+                float env = std::min(envIn, envOut);
                 beepTimeLeft -= kInvRate;
                 phase1 += beepHz * kInvRate;
                 if (phase1 >= 1.0f) phase1 -= 1.0f;
-                out = (phase1 < 0.5f) ? 0.1875f : -0.1875f;
+                out = ((phase1 < 0.5f) ? 0.1875f : -0.1875f) * env;
             } else if (currentRpm >= 100.0f) {
                 float baseWave = 0.0f;
                 float vol = throttleOpen ? 0.22f : 0.11f;
@@ -160,13 +186,80 @@ void EngineAudio::Update(float rpm, bool throttle, bool enabled,
                     out += chirp + scrub;
                 }
 
+                // Výraznější dvojité drncnutí kol přes koleje železničního přejezdu ("da-dum").
+                if (crossingBumpTimeLeft > 0.0f) {
+                    float elapsed = crossingBumpTotal - crossingBumpTimeLeft;
+                    crossingBumpTimeLeft -= kInvRate;
+                    float hit1 = (elapsed < 0.14f) ? std::exp(-elapsed * 22.0f) : 0.0f;
+                    float hit2 = (elapsed >= 0.14f) ? std::exp(-(elapsed - 0.14f) * 20.0f) : 0.0f;
+                    float env = hit1 + hit2 * 0.95f;
+                    crossingBumpPhase += (72.0f + env * 65.0f) * kInvRate;
+                    if (crossingBumpPhase >= 1.0f) crossingBumpPhase -= 1.0f;
+                    float thud = std::sin(crossingBumpPhase * 6.2831853f) * env * 0.52f;
+                    float clack = NextNoise() * env * 0.22f;
+                    out += thud + clack;
+                }
+
+                // Výstražné cinkání v blízkosti železničního přejezdu.
+                if (nearCrossing) {
+                    float bellPeriod = trainPassing ? 0.36f : 0.48f;
+                    crossingBellTimer += kInvRate;
+                    if (crossingBellTimer >= bellPeriod) crossingBellTimer -= bellPeriod;
+                    float bellEnv = std::exp(-crossingBellTimer * 7.5f);
+                    crossingBellPhase += 1260.0f * kInvRate;
+                    if (crossingBellPhase >= 1.0f) crossingBellPhase -= 1.0f;
+                    float ding = (std::sin(crossingBellPhase * 6.2831853f)
+                                + 0.45f * std::sin(crossingBellPhase * 12.56637f)) * bellEnv * (trainPassing ? 0.18f : 0.13f);
+                    out += ding;
+                } else {
+                    crossingBellTimer = 0.0f;
+                }
+
+                // Rachot a houkačka projíždějícího vlaku.
+                if (trainPassing) {
+                    float tn = NextNoise();
+                    trainRumbleFilter = trainRumbleFilter * 0.88f + tn * 0.12f;
+                    trainHornTimer += kInvRate;
+                    float hornEnv = (trainHornTimer < 1.2f)
+                        ? std::min(1.0f, trainHornTimer / 0.08f) * std::min(1.0f, (1.2f - trainHornTimer) / 0.25f)
+                        : 0.0f;
+                    trainHornPhase1 += 247.0f * kInvRate; // B3
+                    trainHornPhase2 += 311.0f * kInvRate; // D#4
+                    if (trainHornPhase1 >= 1.0f) trainHornPhase1 -= 1.0f;
+                    if (trainHornPhase2 >= 1.0f) trainHornPhase2 -= 1.0f;
+                    float horn = (std::sin(trainHornPhase1 * 6.2831853f)
+                                + std::sin(trainHornPhase2 * 6.2831853f)) * 0.11f * hornEnv;
+                    out += trainRumbleFilter * 0.45f + horn;
+                } else {
+                    trainHornTimer = 0.0f;
+                    trainRumbleFilter *= 0.995f;
+                }
+
                 // Šustění trávy při vyjetí mimo vozovku.
                 if (onGrass && speedKmh > 2.0f) {
                     float intensity = std::min(1.0f, speedKmh / 90.0f);
                     float n = NextNoise();
                     grassFilter = grassFilter * 0.72f + n * 0.28f;
-                    out += grassFilter * 0.22f * intensity;
+                    out += grassFilter * 0.24f * intensity;
                 }
+
+                // Aerodynamický šum větru podle rychlosti (zřetelně slyšitelný i bez tunelu).
+                if (speedKmh > 20.0f) {
+                    float wNorm = std::min(1.0f, (speedKmh - 20.0f) / 180.0f);
+                    float wGain = (wNorm * 0.14f + wNorm * wNorm * 0.24f) * (1.0f - tunnelBlend * 0.30f);
+                    float wn = NextNoise();
+                    float lpCoeff = 0.80f - wNorm * 0.22f + tunnelBlend * 0.10f;
+                    windFilter = windFilter * lpCoeff + wn * (1.0f - lpCoeff);
+                    out += windFilter * wGain;
+                }
+
+                // Zřetelné tlumení a ozvěna motoru uvnitř tunelu.
+                tunnelLowpass = tunnelLowpass * 0.82f + out * 0.18f;
+                float echoed = echoBuf[echoIdx];
+                float dry = out * (1.0f - tunnelBlend * 0.42f) + tunnelLowpass * (tunnelBlend * 0.42f);
+                echoBuf[echoIdx] = dry + echoed * (tunnelBlend * 0.48f);
+                if (++echoIdx >= kEchoSamples) echoIdx = 0;
+                out = dry + echoed * (tunnelBlend * 0.52f);
             }
 
             samples[i] = static_cast<short>(std::clamp(out, -1.0f, 1.0f) * 32000.0f);
@@ -178,6 +271,8 @@ void EngineAudio::Update(float rpm, bool throttle, bool enabled,
 void EngineAudio::UpdateIntro(float elapsed, bool enabled) {
     if (!active) return;
     if (!enabled || elapsed > 4.6f) {
+        introEnv = 0.0f;
+        introCurHz = 0.0f;
         Update(0.0f, false, false);
         return;
     }
@@ -192,15 +287,24 @@ void EngineAudio::UpdateIntro(float elapsed, bool enabled) {
     else if (elapsed < 3.80f) hz = 155.0f + ((elapsed - 2.40f) / 1.40f) * 265.0f;
     else hz = 110.0f;
 
+    float targetEnv = (hz > 1.0f) ? 1.0f : 0.0f;
+
     while (IsAudioStreamProcessed(stream)) {
         short samples[AUDIO_BUF_FRAMES];
         for (int i = 0; i < AUDIO_BUF_FRAMES; ++i) {
-            if (hz <= 1.0f) {
+            // Plynulý přechod hlasitosti i frekvence proti lupání.
+            introEnv += (targetEnv - introEnv) * 0.008f;
+            if (hz > 1.0f) {
+                if (introCurHz < 1.0f) introCurHz = hz;
+                else introCurHz += (hz - introCurHz) * 0.02f;
+            }
+            if (introEnv < 0.001f || introCurHz <= 1.0f) {
                 samples[i] = 0;
             } else {
-                phase1 += hz / 44100.0f;
+                phase1 += introCurHz / 44100.0f;
                 if (phase1 >= 1.0f) phase1 -= 1.0f;
-                samples[i] = (phase1 < 0.5f) ? 9500 : -9500;
+                float sq = (phase1 < 0.5f) ? 9500.0f : -9500.0f;
+                samples[i] = static_cast<short>(sq * introEnv);
             }
         }
         UpdateAudioStream(stream, samples, AUDIO_BUF_FRAMES);

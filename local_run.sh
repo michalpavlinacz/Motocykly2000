@@ -1,4 +1,5 @@
 # build
+source ~/emsdk/emsdk_env.sh
 mkdir -p dist/web
 em++ src/*.cpp \
   -o dist/web/index.html \

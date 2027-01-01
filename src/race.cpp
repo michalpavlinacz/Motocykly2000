@@ -38,6 +38,30 @@ const char* FormatLapTime(double sec) {
     return TextFormat("%02d:%02d.%d", mins, secs, tenths);
 }
 
+struct CrossingState {
+    float gateClose = 0.0f;     // 0 = závory nahoře, 1 = závory dole
+    bool warning = false;       // Červená výstražná světla a cinkání
+    bool trainActive = false;   // Vlak právě projíždí přes přejezd
+    float trainProgress = 0.0f; // 0..1 průjezd zleva doprava
+};
+
+CrossingState EvalCrossingState(double nowSec) {
+    CrossingState st{};
+    double cycle = std::fmod(std::max(0.0, nowSec), 20.0);
+    if (cycle >= 9.0 && cycle < 12.0) {
+        st.gateClose = static_cast<float>((cycle - 9.0) / 3.0);
+        st.warning = true;
+    } else if (cycle >= 12.0 && cycle < 17.0) {
+        st.gateClose = 1.0f;
+        st.warning = true;
+        st.trainActive = true;
+        st.trainProgress = static_cast<float>((cycle - 12.0) / 5.0);
+    } else if (cycle >= 17.0) {
+        st.gateClose = 1.0f - static_cast<float>((cycle - 17.0) / 3.0);
+    }
+    return st;
+}
+
 void SpawnSmoke(RaceState& race, float ox, float oy, Color c, float baseRad,
                 float lifeMax, float vxSpread, float vyMin, float vyMax) {
     if (race.smokeParticles.size() >= 110) return;
@@ -53,24 +77,40 @@ void SpawnSmoke(RaceState& race, float ox, float oy, Color c, float baseRad,
     race.smokeParticles.push_back(sp);
 }
 
-void UpdateEngineOverheat(RaceState& race, float dt, bool lmb, float maxNeutralRpm, EngineAudio& audio) {
+void UpdateEngineOverheat(RaceState& race, const MotoData& moto, float dt,
+                          bool lmb, float maxNeutralRpm, EngineAudio& audio) {
     float engX = 640.0f + race.pm * 2.0f;
     float engY = 538.0f;
 
     // Držení plného plynu na neutrál v omezovači přehřeje motor a po 10 s jej zničí.
-    if (!race.engineDestroyed && race.stupen == 0 && lmb && race.otacky >= maxNeutralRpm * 0.99f) {
+    // Při jízdě na kvalt v červeném poli (hlavně pomalu do kopce) se motor také mírně zahřívá,
+    // ale náporové chlazení vzduchem při vyšší rychlosti jej rychle ochlazuje.
+    bool neutralLimiter = (race.stupen == 0 && lmb && race.otacky >= maxNeutralRpm * 0.99f);
+    bool redlineLoad = (race.stupen > 0 && lmb && moto.c_ot > 0 && race.otacky >= moto.c_ot * 0.96f);
+    float airflowCooling = 0.9f + std::min(2.2f, race.rychlost / 75.0f);
+
+    if (!race.engineDestroyed && neutralLimiter) {
         race.neutralMaxRpmTimer += dt;
-        if (race.neutralMaxRpmTimer >= 10.0f) {
-            race.engineDestroyed = true;
-            race.wheelie = false;
-            audio.TriggerBreakdown();
-            for (int i = 0; i < 22; ++i) {
-                Color puff = (i < 6) ? Color{251, 146, 60, 220} : Color{75, 85, 99, 210};
-                SpawnSmoke(race, engX, engY, puff, 12.0f, 1.4f + (i % 5) * 0.25f, 85.0f, 65.0f, 165.0f);
-            }
+    } else if (!race.engineDestroyed && redlineLoad) {
+        float slopeHeat = (race.currentSlope > 0.0f) ? (race.currentSlope * 1.15f) : 0.0f;
+        float heatRate = (0.48f + slopeHeat) - (race.rychlost / 180.0f) * 0.75f;
+        if (heatRate > 0.0f) {
+            race.neutralMaxRpmTimer += dt * heatRate;
+        } else {
+            race.neutralMaxRpmTimer = std::max(0.0f, race.neutralMaxRpmTimer + dt * heatRate);
         }
     } else if (!race.engineDestroyed) {
-        race.neutralMaxRpmTimer = std::max(0.0f, race.neutralMaxRpmTimer - dt * 1.5f);
+        race.neutralMaxRpmTimer = std::max(0.0f, race.neutralMaxRpmTimer - dt * airflowCooling);
+    }
+
+    if (!race.engineDestroyed && race.neutralMaxRpmTimer >= 10.0f) {
+        race.engineDestroyed = true;
+        race.wheelie = false;
+        audio.TriggerBreakdown();
+        for (int i = 0; i < 22; ++i) {
+            Color puff = (i < 6) ? Color{251, 146, 60, 220} : Color{75, 85, 99, 210};
+            SpawnSmoke(race, engX, engY, puff, 12.0f, 1.4f + (i % 5) * 0.25f, 85.0f, 65.0f, 165.0f);
+        }
     }
 
     if (race.engineDestroyed) {
@@ -133,6 +173,23 @@ float CalcEngineTorqueFactor(int typ_m, float rpmRatio) {
 float CalcAeroDragKmh(int typ_m, float speedKmh, float dt60) {
     float aeroCoeff = (typ_m == 2) ? 0.0000042f : ((typ_m == 1) ? 0.0000085f : 0.0000105f);
     return aeroCoeff * speedKmh * speedKmh * dt60;
+}
+
+// Relativní hmotnost / setrvačnost motocyklu podle kategorie (1 = Chopper, 2 = Silniční, 3 = Cross).
+float CalcCategoryInertia(int typ_m) {
+    if (typ_m == 1) return 1.22f; // Těžší chopper: pomalejší akcelerace i delší doběh
+    if (typ_m == 3) return 0.84f; // Lehčí crosska: rychlé reakce na plyn i brzdu
+    return 1.00f;                 // Silniční: výchozí hodnota
+}
+
+// Účinek brzd podle povrchu (asfalt vs. tráva), náklonu a kategorie motocyklu.
+float CalcBrakeDecelKmh(int typ_m, bool onGrass, float leanNorm, float baseDecel) {
+    float surfMult = 1.0f;
+    if (onGrass) {
+        surfMult = (typ_m == 3) ? 0.80f : ((typ_m == 1) ? 0.60f : 0.50f);
+    }
+    float leanPenalty = 1.0f - 0.30f * std::clamp(leanNorm * leanNorm, 0.0f, 1.0f);
+    return (baseDecel * surfMult * leanPenalty) / CalcCategoryInertia(typ_m);
 }
 
 void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* track,
@@ -218,11 +275,23 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
                 }
             }
             if (nearFeat == TrackFeature::CROSSING) {
-                DrawRectangleRounded({430, 20, 420, 46}, 0.3f, 8, {245, 158, 11, 228});
-                const char* msg = (featDistM > 0)
-                    ? TextFormat("ŽELEZNIČNÍ PŘEJEZD za %d m", featDistM)
-                    : "POZOR: ŽELEZNIČNÍ PŘEJEZD!";
-                DrawUiTextCentered(msg, {430, 20, 420, 46}, 21, UI_BG_DARK, true);
+                CrossingState cs = EvalCrossingState(GetTime());
+                if (cs.trainActive) {
+                    DrawRectangleRounded({390, 20, 500, 50}, 0.3f, 8, {230, 57, 70, 240});
+                    DrawUiTextCentered("STŮJ! PROJÍŽDÍ VLAK!", {390, 20, 500, 50}, 23, WHITE, true);
+                } else if (cs.warning) {
+                    DrawRectangleRounded({390, 20, 500, 50}, 0.3f, 8, {230, 57, 70, 232});
+                    const char* msg = (featDistM > 0)
+                        ? TextFormat("ZÁVORY SE SPOUŠTÍ za %d m – BRZDI!", featDistM)
+                        : "ZÁVORY SE SPOUŠTÍ – STŮJ!";
+                    DrawUiTextCentered(msg, {390, 20, 500, 50}, 21, WHITE, true);
+                } else {
+                    DrawRectangleRounded({430, 20, 420, 46}, 0.3f, 8, {245, 158, 11, 228});
+                    const char* msg = (featDistM > 0)
+                        ? TextFormat("ŽELEZNIČNÍ PŘEJEZD za %d m", featDistM)
+                        : "POZOR: ŽELEZNIČNÍ PŘEJEZD!";
+                    DrawUiTextCentered(msg, {430, 20, 420, 46}, 21, UI_BG_DARK, true);
+                }
             } else if (nearFeat == TrackFeature::TUNNEL) {
                 DrawRectangleRounded({470, 20, 340, 46}, 0.3f, 8, {56, 189, 248, 220});
                 const char* msg = (featDistM > 0)
@@ -400,6 +469,8 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
     race.brakeSmokeTimer    = 0.0f;
     race.overRevTimer       = 0.0f;
     race.engineDestroyed    = false;
+    race.onCrossing         = false;
+    race.trainHitCooldown   = 0.0f;
     race.paused             = false;
     race.autoShiftCooldown  = 0.0f;
     race.useKeySteer        = false;
@@ -541,19 +612,22 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     // Aktuální zakřivení a sklon přímo pod motorkou (plynulost zajišťují samotné úseky tratě).
     race.currentCurve = track ? track->EvaluateCurvatureAt(race.km) : 0.0f;
     race.currentSlope = track ? track->EvaluateSlopeAt(race.km) : 0.0f;
+    float catInertia = CalcCategoryInertia(moto.typ_m);
+    bool onGrassNow = (std::abs(race.pm) > 160.0f);
+    float leanNorm = std::clamp(std::abs(mx - 320.0f) / 280.0f, 0.0f, 1.0f);
     if (gasOn) {
         if (race.stupen == 0) {
             race.otacky += 2.0f * plus_ot;
         } else {
             float rpmRatio = (moto.c_ot > 0) ? (race.otacky / static_cast<float>(moto.c_ot)) : 0.0f;
-            race.otacky += plus_ot * CalcEngineTorqueFactor(moto.typ_m, rpmRatio) / (race.stupen + 1);
+            race.otacky += plus_ot * CalcEngineTorqueFactor(moto.typ_m, rpmRatio) / ((race.stupen + 1) * catInertia);
         }
     } else if (race.engineDestroyed) {
         race.otacky -= std::max(250.0f, static_cast<float>(moto.max_ot) * 1.8f) * dt;
     } else if (race.stupen > 0) {
         // Brzdění motorem bez plynu: silnější na nižší stupně; z kopce motor stále lehce brzdí.
-        float engineBrake = plus_ot * 0.55f / (race.stupen + 1);
-        float slopeEffect = race.currentSlope * 0.42f * plus_ot;
+        float engineBrake = (plus_ot * 0.55f / (race.stupen + 1)) / catInertia;
+        float slopeEffect = (race.currentSlope * 0.42f * plus_ot) / catInertia;
         float decel = (race.currentSlope < 0.0f)
             ? std::max(engineBrake * 0.35f, engineBrake + slopeEffect)
             : (engineBrake + slopeEffect);
@@ -564,11 +638,12 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
 
     // Vliv sklonu vozovky pod plynem: do kopce motor ztrácí tah, z kopce pomáhá zrychlovat.
     if (gasOn && race.stupen > 0 && race.rychlost > 1.0f) {
-        race.otacky -= race.currentSlope * 0.42f * plus_ot;
+        race.otacky -= (race.currentSlope * 0.42f * plus_ot) / catInertia;
     }
 
     if (rmb && !lmb && race.stupen != 0) {
-        race.rychlost = std::max(0.0f, race.rychlost - 1.5f * dt60);
+        float brakeDecel = CalcBrakeDecelKmh(moto.typ_m, onGrassNow, leanNorm, 1.5f);
+        race.rychlost = std::max(0.0f, race.rychlost - brakeDecel * dt60);
         if (moto.konst[race.stupen] > 0.0f) race.otacky = race.rychlost / moto.konst[race.stupen];
     }
 
@@ -610,10 +685,13 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
             else if (!lmb) race.otacky -= 2.0f * plus_ot;
             race.otacky = std::clamp(race.otacky, idleRpm, maxNeutralRpm);
 
-            if (rmb) race.speedNeutral -= 2.5f * dt60;
-            race.speedNeutral -= race.currentSlope * 0.45f * dt60;
-            race.speedNeutral -= CalcAeroDragKmh(moto.typ_m, race.speedNeutral, dt60);
-            race.speedNeutral = std::max(0.0f, race.speedNeutral - 0.15f * dt60);
+            if (rmb) {
+                float brakeDecel = CalcBrakeDecelKmh(moto.typ_m, onGrassNow, leanNorm, 2.5f);
+                race.speedNeutral -= brakeDecel * dt60;
+            }
+            race.speedNeutral -= (race.currentSlope * 0.45f * dt60) / catInertia;
+            race.speedNeutral -= CalcAeroDragKmh(moto.typ_m, race.speedNeutral, dt60) / catInertia;
+            race.speedNeutral = std::max(0.0f, race.speedNeutral - (0.15f / catInertia) * dt60);
             race.rychlost = race.speedNeutral;
         }
     } else {
@@ -673,7 +751,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         }
     }
 
-    UpdateEngineOverheat(race, dt, lmb, maxNeutralRpm, audio);
+    UpdateEngineOverheat(race, moto, dt, lmb, maxNeutralRpm, audio);
 
     if (!race.engineDestroyed && IsKeyPressed(KEY_SPACE) && (race.stupen == 1 || race.stupen == 2) &&
         lmb && race.otacky > moto.c_ot * 0.30f && race.otacky < moto.c_ot * 0.98f) {
@@ -779,9 +857,54 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     float targetRoll = std::clamp(-race.currentCurve * (race.rychlost / 115.0f), -3.8f, 3.8f);
     race.cameraRoll += (targetRoll - race.cameraRoll) * std::min(1.0f, dt * 5.5f);
 
+    race.trainHitCooldown = std::max(0.0f, race.trainHitCooldown - dt);
+    bool inTunnel = false;
+    bool nearCrossing = false;
+    bool crossingNow = false;
+    bool trainNearNow = false;
+    if (track) {
+        TrackFeature curFeat = track->EvaluateFeatureAt(race.km);
+        inTunnel = (curFeat == TrackFeature::TUNNEL);
+        crossingNow = (curFeat == TrackFeature::CROSSING);
+        nearCrossing = crossingNow;
+        if (!nearCrossing) {
+            for (float d = 0.02f; d <= 0.16f; d += 0.02f) {
+                if (track->EvaluateFeatureAt(race.km + d) == TrackFeature::CROSSING) {
+                    nearCrossing = true;
+                    break;
+                }
+            }
+        }
+        if (nearCrossing) {
+            CrossingState cs = EvalCrossingState(GetTime());
+            trainNearNow = cs.trainActive;
+            // Srážka s projíždějícím vlakem na přejezdu (bez trvalého zničení motoru).
+            if (crossingNow && cs.trainActive && race.rychlost > 8.0f && race.trainHitCooldown <= 0.0f) {
+                race.rychlost = 0.0f;
+                race.speedNeutral = 0.0f;
+                race.stupen = 0;
+                race.wheelie = false;
+                race.launchSlip = false;
+                race.trainHitCooldown = 1.2f;
+                audio.TriggerOverRevSkid(0.45f);
+                audio.TriggerCrossingBump();
+                float hitX = 640.0f + race.pm * 1.4f;
+                for (int i = 0; i < 16; ++i) {
+                    Color spCol = (i % 2 == 0) ? Color{251, 191, 36, 235} : Color{226, 232, 240, 210};
+                    SpawnSmoke(race, hitX, 600.0f, spCol, 9.0f, 0.9f, 95.0f, 45.0f, 120.0f);
+                }
+            }
+        }
+    }
+    if (crossingNow && !race.onCrossing && race.rychlost > 8.0f && !soundMuted) {
+        audio.TriggerCrossingBump();
+    }
+    race.onCrossing = crossingNow;
+
     race.bstupen = race.stupen;
 
-    audio.Update(race.otacky, gasOn, !soundMuted, moto.typ_m, onGrass, race.rychlost);
+    audio.Update(race.otacky, gasOn, !soundMuted, moto.typ_m, onGrass, race.rychlost,
+                 inTunnel, nearCrossing, trainNearNow);
     return false;
 }
 
@@ -1025,7 +1148,8 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         DrawLineEx({trackLeft, y + railGap}, {trackRight, y + railGap},
                                    railThick, {205, 214, 226, 255});
 
-                        // Výstražný kříž a zvednutá červenobílá závora po obou stranách silnice.
+                        // Výstražný kříž a pohyblivé červenobílé závory po obou stranách silnice.
+                        CrossingState cs = EvalCrossingState(GetTime());
                         float postH = 26.0f + t * 110.0f;
                         float postW = 3.0f + t * 6.0f;
                         float lx = cx - halfW - 14.0f - postW;
@@ -1033,19 +1157,88 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         DrawRectangleRec({lx, y - postH, postW, postH}, {226, 232, 240, 255});
                         DrawRectangleRec({rx, y - postH, postW, postH}, {226, 232, 240, 255});
 
-                        float armLen = 24.0f + t * 110.0f;
-                        DrawLineEx({lx + postW * 0.5f, y - postH * 0.45f},
-                                   {lx + armLen * 0.45f, y - postH * 1.15f}, 2.5f + t * 4.0f, UI_ACCENT);
-                        DrawLineEx({rx + postW * 0.5f, y - postH * 0.45f},
-                                   {rx - armLen * 0.45f, y - postH * 1.15f}, 2.5f + t * 4.0f, UI_ACCENT);
+                        // Úhel ramene závory: 0 = sklopená vodorovně přes silnici, ~72° = zvednutá nahoru.
+                        float armLen = halfW * 0.98f;
+                        float armAngle = (1.0f - cs.gateClose) * 1.24f;
+                        float pivotY = y - postH * 0.45f;
+                        float dxArm = std::cos(armAngle) * armLen;
+                        float dyArm = std::sin(armAngle) * armLen;
+                        float armThick = 3.0f + t * 5.0f;
+                        DrawLineEx({lx + postW * 0.5f, pivotY},
+                                   {lx + postW * 0.5f + dxArm, pivotY - dyArm}, armThick, UI_ACCENT);
+                        DrawLineEx({lx + postW * 0.5f + dxArm * 0.35f, pivotY - dyArm * 0.35f},
+                                   {lx + postW * 0.5f + dxArm * 0.65f, pivotY - dyArm * 0.65f}, armThick, WHITE);
+                        DrawLineEx({rx + postW * 0.5f, pivotY},
+                                   {rx + postW * 0.5f - dxArm, pivotY - dyArm}, armThick, UI_ACCENT);
+                        DrawLineEx({rx + postW * 0.5f - dxArm * 0.35f, pivotY - dyArm * 0.35f},
+                                   {rx + postW * 0.5f - dxArm * 0.65f, pivotY - dyArm * 0.65f}, armThick, WHITE);
 
-                        float cs = 6.0f + t * 18.0f;
-                        bool blink = (static_cast<int>(GetTime() * 3.0) % 2 == 0);
+                        // Projíždějící vlak (lokomotiva + 3 osvětlené vagony) zleva doprava.
+                        if (cs.trainActive) {
+                            float carH = 26.0f + t * 140.0f;
+                            float carW = 48.0f + t * 230.0f;
+                            float gapW = 4.0f + t * 14.0f;
+                            float totalTrainW = 4.0f * carW + 3.0f * gapW;
+                            float spanLeft = -totalTrainW - 120.0f;
+                            float spanRight = static_cast<float>(VIRT_W) + 120.0f;
+                            float leadX = spanLeft + cs.trainProgress * (spanRight - spanLeft);
+                            float wheelR = 3.0f + t * 11.0f;
+                            float baseY = y - 2.0f * t;
+
+                            for (int c = 0; c < 4; ++c) {
+                                // c = 0 je čelní lokomotiva (vpravo), c = 1..3 jsou vagony za ní.
+                                float vx = leadX + (3 - c) * (carW + gapW);
+                                if (vx + carW < -40.0f || vx > VIRT_W + 40.0f) continue;
+                                float vy = baseY - carH;
+
+                                bool isLoco = (c == 0);
+                                Color bodyCol = isLoco ? Color{185, 28, 28, 255} : Color{30, 64, 175, 255};
+                                Color stripeCol = isLoco ? Color{250, 204, 21, 255} : Color{226, 232, 240, 240};
+                                DrawRectangleRec({vx, vy, carW, carH}, bodyCol);
+                                DrawRectangleRec({vx, vy + carH * 0.62f, carW, carH * 0.12f}, stripeCol);
+                                DrawRectangleRec({vx, vy - carH * 0.08f, carW, carH * 0.10f}, {51, 65, 85, 255});
+
+                                // Okna / čelní sklo a světlomet lokomotivy.
+                                if (isLoco) {
+                                    DrawRectangleRec({vx + carW * 0.68f, vy + carH * 0.18f, carW * 0.26f, carH * 0.30f},
+                                                     {186, 230, 253, 240});
+                                    DrawCircleV({vx + carW * 0.98f, vy + carH * 0.72f}, 4.0f + t * 10.0f,
+                                                {254, 249, 195, 255});
+                                } else {
+                                    int winCount = 4;
+                                    float winPad = carW * 0.06f;
+                                    float winW = (carW - winPad * (winCount + 1)) / winCount;
+                                    for (int w = 0; w < winCount; ++w) {
+                                        float wx = vx + winPad + w * (winW + winPad);
+                                        DrawRectangleRec({wx, vy + carH * 0.20f, winW, carH * 0.32f},
+                                                         {254, 240, 138, 235});
+                                    }
+                                }
+
+                                // Kola podvozku.
+                                DrawCircleV({vx + carW * 0.20f, baseY}, wheelR, {30, 41, 59, 255});
+                                DrawCircleV({vx + carW * 0.80f, baseY}, wheelR, {30, 41, 59, 255});
+                                // Spojnice mezi vagony.
+                                if (c > 0) {
+                                    DrawRectangleRec({vx + carW, baseY - carH * 0.25f, gapW + 1.0f, carH * 0.14f},
+                                                     {51, 65, 85, 255});
+                                }
+                            }
+                        }
+
+                        float csCross = 6.0f + t * 18.0f;
+                        double blinkRate = cs.warning ? 6.5 : 2.5;
+                        bool blink = (static_cast<int>(GetTime() * blinkRate) % 2 == 0);
                         for (float sx : {lx + postW * 0.5f, rx + postW * 0.5f}) {
                             float sy = y - postH * 0.85f;
-                            DrawLineEx({sx - cs, sy - cs * 0.6f}, {sx + cs, sy + cs * 0.6f}, 2.0f + t * 3.0f, UI_ACCENT);
-                            DrawLineEx({sx - cs, sy + cs * 0.6f}, {sx + cs, sy - cs * 0.6f}, 2.0f + t * 3.0f, UI_ACCENT);
-                            DrawCircleV({sx, sy - cs * 0.9f}, 2.5f + t * 4.5f, blink ? WHITE : Color{180, 190, 200, 140});
+                            DrawLineEx({sx - csCross, sy - csCross * 0.6f}, {sx + csCross, sy + csCross * 0.6f},
+                                       2.0f + t * 3.0f, UI_ACCENT);
+                            DrawLineEx({sx - csCross, sy + csCross * 0.6f}, {sx + csCross, sy - csCross * 0.6f},
+                                       2.0f + t * 3.0f, UI_ACCENT);
+                            Color lightCol = cs.warning
+                                ? (blink ? Color{239, 68, 68, 255} : Color{127, 29, 29, 180})
+                                : (blink ? WHITE : Color{180, 190, 200, 140});
+                            DrawCircleV({sx, sy - csCross * 0.9f}, 2.5f + t * 4.5f, lightCol);
                         }
                     }
                 }

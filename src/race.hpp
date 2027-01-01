@@ -43,6 +43,8 @@ struct RaceState {
     float brakeSmokeTimer    = 0.0f; // Čítač kouře při tvrdém brzdění
     float overRevTimer       = 0.0f; // Prokluz zadního kola při podřazení do přetočení
     bool engineDestroyed     = false;
+    bool onCrossing          = false; // Detekce nájezdu na železniční přejezd (pro zvuk drncání)
+    float trainHitCooldown   = 0.0f;  // Ochrana proti opakované srážce s vlakem v jednom snímku
 
     bool paused      = false; // Herní pauza (klávesa P)
     bool autoShift   = true;  // Režim automatického řazení (výchozí zapnuto, klávesa A)
