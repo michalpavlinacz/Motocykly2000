@@ -1,9 +1,9 @@
 #include "moto.hpp"
 #include "assets.hpp"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -16,6 +16,64 @@ void MotoData::SpoctiKonstanty() {
         // Faktor 0.06 převádí [ot/min * m] na [km/h]: (ot/min / 60) * 3.6 = ot/min * 0.06.
         konst[n] = static_cast<float>(obvod * 0.06 * (1.0 / (prim_p * sek_p * prevod[n - 1])));
     }
+}
+
+std::string GetMotoRootDir() {
+    return "data/motocykly";
+}
+
+std::string FindMotoFileInDir(const std::string& dir, const std::string& preferredStem, const std::string& extLower) {
+    std::error_code ec;
+    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return "";
+    std::string prefLower = ToLower(preferredStem);
+    std::string firstMatch;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        if (ToLower(entry.path().extension().string()) != extLower) continue;
+        if (ToLower(entry.path().stem().string()) == prefLower) {
+            return entry.path().string();
+        }
+        if (firstMatch.empty()) firstMatch = entry.path().string();
+    }
+    return firstMatch;
+}
+
+std::vector<std::string> DiscoverModels(const std::string& brandFolder) {
+    std::vector<std::string> models;
+    std::error_code ec;
+    std::string brandDir = GetMotoRootDir() + "/" + brandFolder;
+    if (!fs::exists(brandDir, ec) || !fs::is_directory(brandDir, ec)) return models;
+
+    for (const auto& entry : fs::directory_iterator(brandDir, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        std::string modelName = entry.path().filename().string();
+        if (!FindMotoFileInDir(entry.path().string(), modelName, ".dat").empty()) {
+            models.push_back(modelName);
+        }
+    }
+    std::sort(models.begin(), models.end(), [](const std::string& a, const std::string& b) {
+        return ToLower(a) < ToLower(b);
+    });
+    return models;
+}
+
+std::vector<std::string> DiscoverBrands() {
+    std::vector<std::string> brands;
+    std::error_code ec;
+    std::string root = GetMotoRootDir();
+    if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) return brands;
+
+    for (const auto& entry : fs::directory_iterator(root, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        std::string brandName = entry.path().filename().string();
+        if (!DiscoverModels(brandName).empty()) {
+            brands.push_back(brandName);
+        }
+    }
+    std::sort(brands.begin(), brands.end(), [](const std::string& a, const std::string& b) {
+        return ToLower(a) < ToLower(b);
+    });
+    return brands;
 }
 
 bool LoadMotoData(const std::string& datFile, MotoData& out) {
@@ -33,6 +91,17 @@ bool LoadMotoData(const std::string& datFile, MotoData& out) {
     for (int i = 0; i < out.poc_p; ++i) f >> out.prevod[i];
     f >> out.c_ot >> out.max_ot >> out.typ_m >> out.sirka_pneu >> out.proc_vyska >> out.vel_kola;
     out.SpoctiKonstanty();
+    return true;
+}
+
+bool LoadMotoDataFromFolder(const std::string& brandFolder, const std::string& modelFolder, MotoData& out) {
+    std::string dir = GetMotoRootDir() + "/" + brandFolder + "/" + modelFolder;
+    std::string datPath = FindMotoFileInDir(dir, modelFolder, ".dat");
+    if (datPath.empty()) return false;
+    if (!LoadMotoData(datPath, out)) return false;
+    out.brandFolder = brandFolder;
+    out.modelFolder = modelFolder;
+    out.modelDir = dir;
     return true;
 }
 
@@ -199,74 +268,112 @@ void CategorySprites::Unload() {
     SafeUnloadTexture(stopTex);
 }
 
-#ifndef __EMSCRIPTEN__
-void SpravaMotocykluKonzole() {
-    std::cout << "\n=== SPRAVA MOTOCYKLU ===\n1) Pridat motocykl\n2) Smazat motocykl\n3) Zpet\nVolba: ";
-    int volba = 0;
-    std::cin >> volba;
-    std::cin.ignore(10000, '\n');
+namespace {
 
-    if (volba == 1) {
-        MotoData m;
-        std::string typs;
-        std::cout << "Znacka: "; std::getline(std::cin, m.znacka);
-        std::cout << "Model: "; std::getline(std::cin, m.model);
-        std::cout << "Nazev souboru bez pripony (napr. CBR600F): "; std::getline(std::cin, typs);
-        std::cout << "Primarni prevod: "; std::cin >> m.prim_p;
-        std::cout << "Sekundarni prevod: "; std::cin >> m.sek_p;
-        std::cout << "Pocet prevodu: "; std::cin >> m.poc_p;
-        m.prevod.resize(m.poc_p);
-        for (int i = 0; i < m.poc_p; ++i) {
-            std::cout << "Prevod " << i + 1 << ": ";
-            std::cin >> m.prevod[i];
-        }
-        std::cout << "Cervene otacky: "; std::cin >> m.c_ot;
-        std::cout << "Maximalni otacky: "; std::cin >> m.max_ot;
-        std::cout << "Typ (1=Chopper, 2=Silnice, 3=Cross): "; std::cin >> m.typ_m;
-        std::cout << "Sirka pneu (mm): "; std::cin >> m.sirka_pneu;
-        std::cout << "Vyska pneu (%): "; std::cin >> m.proc_vyska;
-        std::cout << "Rafek (palce): "; std::cin >> m.vel_kola;
+bool ContainsUnsafePathChars(const std::string& s) {
+    return s.find('/') != std::string::npos ||
+           s.find('\\') != std::string::npos ||
+           s.find("..") != std::string::npos;
+}
 
-        std::ofstream fw(typs + ".dat");
-        fw << m.znacka << "\n" << m.model << "\n" << m.prim_p << "\n" << m.sek_p << "\n" << m.poc_p << "\n";
-        for (float p : m.prevod) fw << p << "\n";
-        fw << m.c_ot << "\n" << m.max_ot << "\n" << m.typ_m << "\n"
-           << m.sirka_pneu << "\n" << m.proc_vyska << "\n" << m.vel_kola << "\n";
-        fw.close();
+} // namespace
 
-        auto znacky = ReadLines("znacky.ini");
-        bool found = false;
-        for (const auto& z : znacky) if (ToUpper(z) == ToUpper(m.znacka)) found = true;
-        if (!found) {
-            std::ofstream fz(ResolveAssetPath("znacky.ini"), std::ios::app);
-            fz << "\n" << m.znacka;
-        }
-        std::string zFile = m.znacka + ".txt";
-        auto modely = ReadLines(zFile);
-        found = false;
-        for (const auto& mod : modely) if (ToUpper(mod) == ToUpper(typs)) found = true;
-        if (!found) {
-            std::ofstream fm(ResolveAssetPath(zFile), std::ios::app);
-            if (!modely.empty()) fm << "\n";
-            fm << typs;
-        }
-        std::cout << "Ulozeno.\n";
-    } else if (volba == 2) {
-        std::vector<fs::path> dats;
-        for (const auto& e : fs::directory_iterator(".")) {
-            if (ToUpper(e.path().extension().string()) == ".DAT") dats.push_back(e.path());
-        }
-        for (size_t i = 0; i < dats.size(); ++i) std::cout << i + 1 << ") " << dats[i].stem().string() << "  ";
-        std::cout << "\nCislo ke smazani (0 = zpet): ";
-        int idx = 0;
-        std::cin >> idx;
-        if (idx >= 1 && idx <= static_cast<int>(dats.size())) {
-            fs::path p = dats[idx - 1];
-            fs::remove(p);
-            fs::remove(p.replace_extension(".bmp"));
-            fs::remove(p.replace_extension(".inf"));
-            std::cout << "Smazano.\n";
+bool SaveMotoToCatalog(const MotoData& moto, const std::string& infText, std::string& outError) {
+    std::string znacka = Trim(moto.znacka);
+    std::string model = Trim(moto.model);
+    std::string stem = Trim(moto.fileStem);
+
+    if (znacka.empty() || model.empty() || stem.empty()) {
+        outError = "Vyplňte značku, model i název složky/souboru.";
+        return false;
+    }
+    if (ContainsUnsafePathChars(znacka) || ContainsUnsafePathChars(stem)) {
+        outError = "Název značky ani složky nesmí obsahovat '/', '\\' nebo '..'.";
+        return false;
+    }
+    if (moto.prim_p <= 0.0f || moto.sek_p <= 0.0f) {
+        outError = "Primární i sekundární převod musí být větší než 0.";
+        return false;
+    }
+    if (moto.poc_p < 1 || moto.poc_p > 12 || static_cast<int>(moto.prevod.size()) < moto.poc_p) {
+        outError = "Počet převodových stupňů musí být mezi 1 a 12.";
+        return false;
+    }
+    for (int i = 0; i < moto.poc_p; ++i) {
+        if (moto.prevod[i] <= 0.0f) {
+            outError = "Všechny převodové poměry musí být větší než 0.";
+            return false;
         }
     }
+    if (moto.c_ot <= 0 || moto.max_ot < moto.c_ot) {
+        outError = "Maximální otáčky musí být >= červeným otáčkám (> 0).";
+        return false;
+    }
+    if (moto.typ_m < 1 || moto.typ_m > 3) {
+        outError = "Neplatná kategorie motocyklu.";
+        return false;
+    }
+    if (moto.sirka_pneu <= 0 || moto.proc_vyska <= 0 || moto.vel_kola <= 0) {
+        outError = "Rozměry pneumatiky a ráfku musí být kladné.";
+        return false;
+    }
+
+    // Pokud už složka značky existuje (bez ohledu na velikost písmen), použijeme její přesný název.
+    std::string brandFolder = znacka;
+    std::error_code ec;
+    if (fs::exists(GetMotoRootDir(), ec)) {
+        for (const auto& entry : fs::directory_iterator(GetMotoRootDir(), ec)) {
+            if (entry.is_directory(ec) && ToLower(entry.path().filename().string()) == ToLower(znacka)) {
+                brandFolder = entry.path().filename().string();
+                break;
+            }
+        }
+    }
+
+    fs::path targetDir = fs::path(GetMotoRootDir()) / brandFolder / stem;
+    fs::create_directories(targetDir, ec);
+    if (ec) {
+        outError = "Nepodařilo se vytvořit složku: " + targetDir.string();
+        return false;
+    }
+
+    std::ofstream fw(targetDir / (stem + ".dat"));
+    if (!fw.is_open()) {
+        outError = "Nepodařilo se zapsat soubor .dat.";
+        return false;
+    }
+    fw << znacka << "\n" << model << "\n" << moto.prim_p << "\n" << moto.sek_p << "\n" << moto.poc_p << "\n";
+    for (int i = 0; i < moto.poc_p; ++i) fw << moto.prevod[i] << "\n";
+    fw << moto.c_ot << "\n" << moto.max_ot << "\n" << moto.typ_m << "\n"
+       << moto.sirka_pneu << "\n" << moto.proc_vyska << "\n" << moto.vel_kola << "\n";
+    fw.close();
+
+    if (!Trim(infText).empty()) {
+        std::ofstream fi(targetDir / (stem + ".inf"));
+        if (fi.is_open()) {
+            fi << infText;
+            if (infText.back() != '\n') fi << "\n";
+        }
+    }
+    return true;
 }
-#endif
+
+bool DeleteMotoFromCatalog(const std::string& brandFolder, const std::string& modelFolder, std::string& outError) {
+    if (brandFolder.empty() || modelFolder.empty() ||
+        ContainsUnsafePathChars(brandFolder) || ContainsUnsafePathChars(modelFolder)) {
+        outError = "Neplatný název značky nebo modelu.";
+        return false;
+    }
+    std::error_code ec;
+    fs::path modelDir = fs::path(GetMotoRootDir()) / brandFolder / modelFolder;
+    fs::remove_all(modelDir, ec);
+    if (ec) {
+        outError = "Nepodařilo se smazat složku modelu.";
+        return false;
+    }
+    fs::path brandDir = fs::path(GetMotoRootDir()) / brandFolder;
+    if (fs::exists(brandDir, ec) && fs::is_empty(brandDir, ec)) {
+        fs::remove(brandDir, ec);
+    }
+    return true;
+}
