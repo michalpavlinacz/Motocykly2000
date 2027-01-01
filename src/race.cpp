@@ -2070,8 +2070,45 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
             float gy = y - gh * 0.92f;
             Rectangle src = {0, 0, static_cast<float>(gTex.width), static_cast<float>(gTex.height)};
             if (highlighted) {
-                DrawRectangleRounded({gx - 4.0f, gy - 4.0f, gw + 8.0f, gh + 8.0f},
-                                     0.08f, 4, {251, 191, 36, 48});
+                DrawEllipse(static_cast<int>(gx + gw * 0.5f),
+                            static_cast<int>(gy + gh * 0.58f),
+                            gw * 0.72f, gh * 0.58f, {255, 72, 0, 34});
+                DrawEllipse(static_cast<int>(gx + gw * 0.5f),
+                            static_cast<int>(gy + gh * 0.68f),
+                            gw * 0.48f, gh * 0.4f, {255, 154, 0, 42});
+
+                const float flicker = static_cast<float>(GetTime());
+                for (int i = 0; i < 5; ++i) {
+                    float phase = flicker * 9.0f + i * 1.8f;
+                    float flameH = gh * (0.20f + 0.10f * std::sin(phase));
+                    float flameW = gw * 0.14f;
+                    float sideY = gy + gh * (0.22f + i * 0.14f);
+                    for (int side : {-1, 1}) {
+                        float edgeX = gx + (side < 0 ? gw * 0.13f : gw * 0.87f);
+                        float outward = side * (gw * (0.10f + 0.035f * std::sin(phase + 0.8f)));
+                        Vector2 baseA{edgeX, sideY + flameH * 0.48f};
+                        Vector2 baseB{edgeX + side * flameW, sideY + flameH * 0.48f};
+                        Vector2 tip{edgeX + outward, sideY - flameH * 0.52f};
+                        DrawTriangle(baseA, baseB, tip, {239, 68, 0, 205});
+                        DrawTriangle({edgeX + side * flameW * 0.18f, sideY + flameH * 0.30f},
+                                     {edgeX + side * flameW * 0.74f, sideY + flameH * 0.30f},
+                                     {edgeX + outward * 0.68f, sideY - flameH * 0.22f},
+                                     {255, 190, 11, 225});
+                    }
+                }
+                for (int i = 0; i < 3; ++i) {
+                    float x = gx + gw * (0.24f + i * 0.26f);
+                    float phase = flicker * 8.0f + i * 2.1f;
+                    float flameH = gh * (0.18f + 0.08f * std::sin(phase));
+                    DrawTriangle({x - gw * 0.09f, gy + gh * 0.30f},
+                                 {x + gw * 0.09f, gy + gh * 0.30f},
+                                 {x + gw * 0.035f * std::sin(phase), gy + gh * 0.30f - flameH},
+                                 {255, 112, 0, 185});
+                    DrawTriangle({x - gw * 0.045f, gy + gh * 0.27f},
+                                 {x + gw * 0.045f, gy + gh * 0.27f},
+                                 {x + gw * 0.02f * std::sin(phase), gy + gh * 0.27f - flameH * 0.62f},
+                                 {255, 210, 35, 215});
+                }
             }
             DrawTexturePro(gTex, src, {gx, gy, gw, gh}, {0, 0}, 0.0f, tint);
             DrawUiText(label, gx + gw * 0.5f - 30.0f, gy - 18.0f,
