@@ -9,6 +9,7 @@
 *.tmp
 *.bak
 *~
+ghosts.txt
 dist/
 build/
 

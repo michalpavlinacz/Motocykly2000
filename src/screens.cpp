@@ -1148,6 +1148,7 @@ void AppContext::Shutdown() {
     SafeUnloadTexture(menuLogoTex);
     SafeUnloadTexture(subMotoTex);
     race.sprites.Unload();
+    race.globalBestGhostSprites.Unload();
     audio.Close();
     UnloadUiFonts();
     CloseWindow();

@@ -5,9 +5,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <fstream>
+#include <iomanip>
 #include <sstream>
 #include <string>
+#include <utility>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/emscripten.h>
@@ -28,7 +31,7 @@ float CalcMaxTurnSpeedKmh(float curvature, int typ_m) {
 
 const char* MotoCategoryLabel(int typ_m) {
     if (typ_m == 1) return "CHOPPER";
-    if (typ_m == 3) return "CROSS";
+    if (typ_m == 3) return "CROSS / ENDURO";
     return "SILNIČNÍ";
 }
 
@@ -51,6 +54,176 @@ std::string MakeRecordKey(const TrackInfo* track, const MotoData& moto) {
     for (char& c : tName) if (c == '|' || c == '\n' || c == '\r') c = '_';
     for (char& c : mName) if (c == '|' || c == '\n' || c == '\r') c = '_';
     return tName + "|" + mName;
+}
+
+std::string MakeTrackKey(const TrackInfo* track) {
+    std::string key = track ? track->name : "default";
+    for (char& c : key) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    return key;
+}
+
+std::string SerializeGhost(const std::vector<GhostSample>& ghost) {
+    std::ostringstream out;
+    out << std::setprecision(7);
+    for (size_t i = 0; i < ghost.size(); ++i) {
+        if (i > 0) out << ';';
+        const GhostSample& sample = ghost[i];
+        out << sample.time << ',' << sample.posKm << ',' << sample.pm << ','
+            << sample.poloha << ',' << (sample.wheelie ? 1 : 0);
+    }
+    return out.str();
+}
+
+bool ParseGhost(const std::string& data, std::vector<GhostSample>& ghost) {
+    std::vector<GhostSample> parsed;
+    std::istringstream samples(data);
+    std::string entry;
+    while (std::getline(samples, entry, ';')) {
+        std::istringstream fields(entry);
+        GhostSample sample{};
+        int wheelie = 0;
+        char sep1 = 0, sep2 = 0, sep3 = 0, sep4 = 0;
+        if (!(fields >> sample.time >> sep1 >> sample.posKm >> sep2 >> sample.pm
+                     >> sep3 >> sample.poloha >> sep4 >> wheelie) ||
+            sep1 != ',' || sep2 != ',' || sep3 != ',' || sep4 != ',' ||
+            !std::isfinite(sample.time) || sample.time < 0.0f ||
+            !std::isfinite(sample.posKm) || sample.posKm < 0.0f ||
+            !std::isfinite(sample.pm) ||
+            (!parsed.empty() &&
+             (sample.time <= parsed.back().time || sample.posKm < parsed.back().posKm))) {
+            return false;
+        }
+        sample.poloha = std::clamp(sample.poloha, 0, 6);
+        sample.wheelie = wheelie != 0;
+        parsed.push_back(sample);
+    }
+    if (parsed.size() < 2) return false;
+    ghost = std::move(parsed);
+    return true;
+}
+
+#ifdef __EMSCRIPTEN__
+std::string LoadLocalStorageValue(const std::string& key) {
+    int len = EM_ASM_INT({
+        try {
+            var value = localStorage.getItem(UTF8ToString($0));
+            return value ? lengthBytesUTF8(value) : 0;
+        } catch (err) {
+            console.error("Could not read motorcycle ghost record:", err);
+            return -1;
+        }
+    }, key.c_str());
+    if (len <= 0) return {};
+
+    std::string value(static_cast<size_t>(len) + 1, '\0');
+    int copied = EM_ASM_INT({
+        try {
+            var raw = localStorage.getItem(UTF8ToString($0));
+            if (!raw) return 0;
+            var out = stringToUTF8Array(raw, HEAPU8, $1, $2);
+            HEAPU8[$1 + out] = 0;
+            return out;
+        } catch (err) {
+            console.error("Could not read motorcycle ghost record:", err);
+            return -1;
+        }
+    }, key.c_str(), value.data(), static_cast<int>(value.size()));
+    if (copied <= 0) return {};
+    value.resize(static_cast<size_t>(copied));
+    return value;
+}
+#endif
+
+void LoadTrackBestGhost(const TrackInfo* track, const std::string& modelKey,
+                        std::string& outRecordKey, int& outType,
+                        std::vector<GhostSample>& outGhost) {
+    std::string safeModelKey = modelKey;
+    for (char& c : safeModelKey) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    const std::string recordKey = MakeTrackKey(track) + "|" + safeModelKey;
+    outRecordKey.clear();
+    outType = 0;
+    outGhost.clear();
+    std::string record;
+#ifdef __EMSCRIPTEN__
+    record = LoadLocalStorageValue("motocykly2000_ghost_" + recordKey);
+#else
+    std::ifstream f("ghosts.txt");
+    std::string line;
+    const std::string prefix = recordKey + "|";
+    while (std::getline(f, line)) {
+        if (line.rfind(prefix, 0) == 0) {
+            record = line.substr(prefix.size());
+            break;
+        }
+    }
+#endif
+    if (record.empty()) return;
+
+    size_t typeEnd = record.find('|');
+    size_t timeEnd = (typeEnd == std::string::npos) ? typeEnd : record.find('|', typeEnd + 1);
+    if (typeEnd == std::string::npos || timeEnd == std::string::npos) return;
+
+    double bestLap = 0.0;
+    std::istringstream timeField(record.substr(typeEnd + 1, timeEnd - typeEnd - 1));
+    if (!(timeField >> bestLap) || !std::isfinite(bestLap) || bestLap <= 0.0) return;
+
+    try {
+        outType = std::stoi(record.substr(0, typeEnd));
+    } catch (const std::exception&) {
+        return;
+    }
+    if (outType < 1 || outType > 3) {
+        outType = 0;
+        return;
+    }
+    outRecordKey = recordKey;
+    if (!ParseGhost(record.substr(timeEnd + 1), outGhost) ||
+        std::abs(outGhost.back().time - bestLap) > 0.1) {
+        outGhost.clear();
+        outRecordKey.clear();
+        outType = 0;
+    }
+}
+
+void SaveTrackBestGhost(const TrackInfo* track, const std::string& modelKey, int type,
+                        double lapTime, const std::vector<GhostSample>& ghost) {
+    std::string safeModelKey = modelKey;
+    for (char& c : safeModelKey) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    const std::string recordKey = MakeTrackKey(track) + "|" + safeModelKey;
+    const std::string value = std::to_string(type) + "|" + std::to_string(lapTime) +
+                              "|" + SerializeGhost(ghost);
+#ifdef __EMSCRIPTEN__
+    const std::string storageKey = "motocykly2000_ghost_" + recordKey;
+    int stored = EM_ASM_INT({
+        try {
+            localStorage.setItem(UTF8ToString($0), UTF8ToString($1));
+            return 1;
+        } catch (err) {
+            console.error("Could not save motorcycle ghost record:", err);
+            return 0;
+        }
+    }, storageKey.c_str(), value.c_str());
+    if (!stored) TraceLog(LOG_WARNING, "Could not save motorcycle ghost record to localStorage.");
+#else
+    std::vector<std::string> lines;
+    const std::string prefix = recordKey + "|";
+    {
+        std::ifstream f("ghosts.txt");
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.rfind(prefix, 0) == 0) continue;
+            if (!line.empty()) lines.push_back(line);
+        }
+    }
+    lines.push_back(prefix + value);
+    std::ofstream out("ghosts.txt", std::ios::trunc);
+    if (!out.is_open()) {
+        TraceLog(LOG_WARNING, "Could not open ghosts.txt to save motorcycle ghost record.");
+        return;
+    }
+    for (const auto& line : lines) out << line << '\n';
+    if (!out) TraceLog(LOG_WARNING, "Could not finish writing motorcycle ghost record to ghosts.txt.");
+#endif
 }
 
 void LoadRaceRecord(const TrackInfo* track, const MotoData& moto,
@@ -327,7 +500,10 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
 
     // Levý horní panel s časem kola, rekordem, Ghostem, maximální rychlostí, postupem tratí a sklonem vozovky.
     bool hasGhost = !race.bestLapGhost.empty();
-    float hudH = hasGhost ? 190.0f : 166.0f;
+    bool hasGlobalGhost = !race.globalBestLapGhost.empty() &&
+                          race.globalBestGhostKey != race.activeRecordKey;
+    float yShift = (hasGhost ? 24.0f : 0.0f) + (hasGlobalGhost ? 24.0f : 0.0f);
+    float hudH = 166.0f + yShift;
     DrawRectangleRounded({24, 20, 365, hudH}, 0.16f, 8, {15, 18, 24, 195});
     double currentLapSec = race.raceFinished
         ? race.lastLapTime
@@ -341,7 +517,6 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
     DrawUiText(TextFormat("NEJ: %s  |  MAX: %d km/h",
                           FormatLapTime(dispBest), static_cast<int>(std::round(race.maxSpeedKmh))),
                44, 58, 17, (dispBest > 0.0) ? Color{74, 222, 128, 255} : UI_TEXT_MUTED, true);
-    float yShift = 0.0f;
     if (hasGhost) {
         double ghostLapSec = race.bestLapGhost.back().time;
         float posInLap = 0.0f;
@@ -359,7 +534,28 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
             DrawUiText(TextFormat("GHOST: %s", FormatLapTime(ghostLapSec)),
                        44, 82, 17, Color{125, 211, 252, 255}, true);
         }
-        yShift = 24.0f;
+    }
+    if (hasGlobalGhost) {
+        float ghostTimeAtMe = 0.0f;
+        float posInLap = 0.0f;
+        if (track && track->TotalLengthKm() > 0.0f) {
+            posInLap = std::fmod(race.km, track->TotalLengthKm());
+            if (posInLap < 0.0f) posInLap += track->TotalLengthKm();
+        }
+        const float y = 82.0f + (hasGhost ? 24.0f : 0.0f);
+        if (!race.raceFinished &&
+            EvalGhostTimeAtPos(race.globalBestLapGhost, posInLap, ghostTimeAtMe)) {
+            float delta = static_cast<float>(currentLapSec) - ghostTimeAtMe;
+            DrawUiText(TextFormat("REKORD: %s (%s)  %+.1f s",
+                                  race.globalBestGhostModel.c_str(),
+                                  MotoCategoryLabel(race.globalBestGhostType), delta),
+                       44, y, 15, Color{251, 191, 36, 255}, true);
+        } else {
+            DrawUiText(TextFormat("REKORD: %s (%s)",
+                                  race.globalBestGhostModel.c_str(),
+                                  MotoCategoryLabel(race.globalBestGhostType)),
+                       44, y, 15, Color{251, 191, 36, 255}, true);
+        }
     }
     DrawUiText(TextFormat("TRASA: %.2f km (%.0f%%)", race.km, lapProgress * 100.0f), 44, 84 + yShift, 19, UI_ACCENT_2);
     int slopePct = static_cast<int>(std::round(race.currentSlope * 10.0f));
@@ -748,11 +944,44 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
     race.currentLapGhost.clear();
     race.ghostSampleTimer = 0.0f;
     race.activeRecordKey = MakeRecordKey(track, moto);
+    race.globalBestGhostSprites.Unload();
+    TrackRecordSummary trackRecords = GetTrackRecordSummary(track, moto);
+    if (trackRecords.trackBestLap > 0.0 && !trackRecords.trackBestModel.empty()) {
+        LoadTrackBestGhost(track, trackRecords.trackBestModel, race.globalBestGhostKey,
+                           race.globalBestGhostType, race.globalBestLapGhost);
+    } else {
+        race.globalBestGhostKey.clear();
+        race.globalBestGhostType = 0;
+        race.globalBestLapGhost.clear();
+    }
+    race.globalBestGhostModel.clear();
+    if (!race.globalBestGhostKey.empty()) {
+        size_t modelStart = race.globalBestGhostKey.find('|');
+        race.globalBestGhostModel = (modelStart == std::string::npos)
+            ? race.globalBestGhostKey : race.globalBestGhostKey.substr(modelStart + 1);
+        race.globalBestGhostSprites.Load(race.globalBestGhostType);
+    }
     auto ghostIt = race.ghostByKey.find(race.activeRecordKey);
     if (ghostIt != race.ghostByKey.end()) {
         race.bestLapGhost = ghostIt->second;
     } else {
         race.bestLapGhost.clear();
+    }
+    if (race.bestLapGhost.empty()) {
+        std::string savedModelGhostKey;
+        int savedModelGhostType = 0;
+        std::vector<GhostSample> savedModelGhost;
+        std::string modelKey = moto.fileStem.empty() ? moto.model : moto.fileStem;
+        LoadTrackBestGhost(track, modelKey, savedModelGhostKey, savedModelGhostType,
+                           savedModelGhost);
+        if (savedModelGhostKey == race.activeRecordKey) {
+            race.bestLapGhost = std::move(savedModelGhost);
+            race.ghostByKey[race.activeRecordKey] = race.bestLapGhost;
+        }
+    }
+    if (race.globalBestGhostKey == race.activeRecordKey && race.bestLapGhost.empty()) {
+        race.bestLapGhost = race.globalBestLapGhost;
+        race.ghostByKey[race.activeRecordKey] = race.bestLapGhost;
     }
     LoadRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
     if (race.savedBestLap > 0.0) {
@@ -766,6 +995,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         audio.ResetBreakdown();
         audio.Update(0.0f, false, false);
         race.sprites.Unload();
+        race.globalBestGhostSprites.Unload();
         return true;
     }
 
@@ -1150,9 +1380,12 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
             float posInLap = std::fmod(race.km, totalLen);
             if (posInLap < 0.0f) posInLap += totalLen;
 
+            int newLap = static_cast<int>(race.km / totalLen) + 1;
+
             // Záznam ducha (Ghost) každých 0.1 s (10 Hz).
             race.ghostSampleTimer += dt;
-            if (race.ghostSampleTimer >= 0.10f && race.currentLapGhost.size() < 3600) {
+            if (newLap == race.currentLap && race.ghostSampleTimer >= 0.10f &&
+                race.currentLapGhost.size() < 3600) {
                 race.ghostSampleTimer = 0.0f;
                 int polohaNow = std::clamp(static_cast<int>(mx / 92.0f), 0, 6);
                 if (race.rychlost <= 0.5f) polohaNow = 3;
@@ -1166,12 +1399,25 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
                 race.currentLapGhost.push_back(gs);
             }
 
-            int newLap = static_cast<int>(race.km / totalLen) + 1;
             if (newLap > race.currentLap) {
                 double now = GetTime();
                 double lapTime = now - race.lapStartTime;
+                if (!race.currentLapGhost.empty()) {
+                    GhostSample finish = race.currentLapGhost.back();
+                    finish.time = static_cast<float>(lapTime);
+                    finish.posKm = totalLen;
+                    finish.pm = race.pm;
+                    finish.poloha = std::clamp(static_cast<int>(mx / 92.0f), 0, 6);
+                    if (race.rychlost <= 0.5f) finish.poloha = 3;
+                    if (race.wheelie) finish.poloha = std::clamp(finish.poloha, 2, 4);
+                    finish.wheelie = race.wheelie;
+                    race.currentLapGhost.push_back(finish);
+                }
                 race.lastLapTime = lapTime;
                 bool isBestLap = (race.bestLapTime <= 0.0 || lapTime < race.bestLapTime);
+                TrackRecordSummary trackRecords = GetTrackRecordSummary(track, moto);
+                bool isTrackRecord = (trackRecords.trackBestLap <= 0.0 ||
+                                      lapTime < trackRecords.trackBestLap);
                 race.lapBannerIsBest = isBestLap;
                 if (isBestLap) {
                     race.bestLapTime = lapTime;
@@ -1179,6 +1425,27 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
                     race.bestLapGhost = race.currentLapGhost;
                     race.ghostByKey[race.activeRecordKey] = race.currentLapGhost;
                     SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+                }
+                if ((isBestLap || isTrackRecord) && race.currentLapGhost.size() >= 2) {
+                    SaveTrackBestGhost(track,
+                                       race.activeRecordKey.substr(race.activeRecordKey.find('|') + 1),
+                                       moto.typ_m, lapTime, race.currentLapGhost);
+                }
+                if (isTrackRecord && race.currentLapGhost.size() >= 2) {
+                    int previousGlobalType = race.globalBestGhostType;
+                    race.globalBestGhostKey = race.activeRecordKey;
+                    race.globalBestGhostModel = moto.fileStem.empty() ? moto.model : moto.fileStem;
+                    race.globalBestGhostType = moto.typ_m;
+                    race.globalBestLapGhost = race.currentLapGhost;
+                    if (race.globalBestGhostSprites.lean[3].id == 0 ||
+                        previousGlobalType != moto.typ_m) {
+                        race.globalBestGhostSprites.Unload();
+                        race.globalBestGhostSprites.Load(moto.typ_m);
+                    }
+                    if (race.globalBestGhostKey == race.activeRecordKey) {
+                        race.bestLapGhost = race.globalBestLapGhost;
+                        race.ghostByKey[race.activeRecordKey] = race.bestLapGhost;
+                    }
                 }
                 race.currentLapGhost.clear();
                 race.ghostSampleTimer = 0.0f;
@@ -1770,41 +2037,56 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                      {beamBaseX - 78.0f, beamTopY + 35.0f}, {255, 250, 210, 42});
     }
 
-    // Poloprůhledný duch (Ghost) nejlepšího kola před hráčem na trati.
-    if (track && !race.bestLapGhost.empty() && !race.raceFinished) {
+    // Duch traťového rekordu používá vlastní kategorii spritů a výraznější zvýraznění.
+    auto drawGhost = [&](const std::vector<GhostSample>& ghost, const CategorySprites& ghostSprites,
+                         Color tint, Color labelColor, const char* label, bool highlighted) {
         float totalLen = track->TotalLengthKm();
-        if (totalLen > 0.0f) {
-            float lapSec = static_cast<float>(std::max(0.0, GetTime() - race.lapStartTime));
-            GhostSample gs{};
-            if (EvalGhostAt(race.bestLapGhost, lapSec, gs)) {
-                float posInLap = std::fmod(race.km, totalLen);
-                if (posInLap < 0.0f) posInLap += totalLen;
-                float deltaKm = gs.posKm - posInLap;
-                if (deltaKm < -totalLen * 0.5f) deltaKm += totalLen;
-                if (deltaKm >  totalLen * 0.5f) deltaKm -= totalLen;
-                if (deltaKm >= 0.002f && deltaKm <= kFeatureDrawDistKm) {
-                    float t = tBike * (1.0f - std::sqrt(deltaKm / kFeatureDrawDistKm));
-                    t = std::clamp(t, 0.05f, 0.99f);
-                    float fIdx = t * SLICES;
-                    int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
-                    float frac = fIdx - idx0;
-                    float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
-                    float y = sliceY[idx0] + (sliceY[idx0 + 1] - sliceY[idx0]) * frac;
-                    float scale = (0.35f + t * 1.65f);
-                    Texture2D gTex = gs.wheelie
-                        ? race.sprites.wheelie[std::clamp(gs.poloha - 2, 0, 2)]
-                        : race.sprites.lean[std::clamp(gs.poloha, 0, 6)];
-                    if (gTex.id) {
-                        float gw = gTex.width * scale;
-                        float gh = gTex.height * scale;
-                        float gx = cx + gs.pm * (0.4f + 1.6f * t) - gw * 0.5f;
-                        float gy = y - gh * 0.92f;
-                        Rectangle src = {0, 0, static_cast<float>(gTex.width), static_cast<float>(gTex.height)};
-                        DrawTexturePro(gTex, src, {gx, gy, gw, gh}, {0, 0}, 0.0f, {125, 211, 252, 130});
-                        DrawUiText("GHOST", gx + gw * 0.5f - 22.0f, gy - 18.0f, 14, {125, 211, 252, 195}, true);
-                    }
-                }
+        if (totalLen <= 0.0f) return;
+        float lapSec = static_cast<float>(std::max(0.0, GetTime() - race.lapStartTime));
+        GhostSample gs{};
+        if (!EvalGhostAt(ghost, lapSec, gs)) return;
+        float posInLap = std::fmod(race.km, totalLen);
+        if (posInLap < 0.0f) posInLap += totalLen;
+        float deltaKm = gs.posKm - posInLap;
+        if (deltaKm < -totalLen * 0.5f) deltaKm += totalLen;
+        if (deltaKm >  totalLen * 0.5f) deltaKm -= totalLen;
+        if (deltaKm < 0.002f || deltaKm > kFeatureDrawDistKm) return;
+
+        float t = tBike * (1.0f - std::sqrt(deltaKm / kFeatureDrawDistKm));
+        t = std::clamp(t, 0.05f, 0.99f);
+        float fIdx = t * SLICES;
+        int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
+        float frac = fIdx - idx0;
+        float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
+        float y = sliceY[idx0] + (sliceY[idx0 + 1] - sliceY[idx0]) * frac;
+        float scale = (0.35f + t * 1.65f) * (highlighted ? 1.16f : 1.0f);
+        Texture2D gTex = gs.wheelie
+            ? ghostSprites.wheelie[std::clamp(gs.poloha - 2, 0, 2)]
+            : ghostSprites.lean[std::clamp(gs.poloha, 0, 6)];
+        if (gTex.id) {
+            float gw = gTex.width * scale;
+            float gh = gTex.height * scale;
+            float gx = cx + gs.pm * (0.4f + 1.6f * t) - gw * 0.5f;
+            float gy = y - gh * 0.92f;
+            Rectangle src = {0, 0, static_cast<float>(gTex.width), static_cast<float>(gTex.height)};
+            if (highlighted) {
+                DrawRectangleRounded({gx - 4.0f, gy - 4.0f, gw + 8.0f, gh + 8.0f},
+                                     0.08f, 4, {251, 191, 36, 48});
             }
+            DrawTexturePro(gTex, src, {gx, gy, gw, gh}, {0, 0}, 0.0f, tint);
+            DrawUiText(label, gx + gw * 0.5f - 30.0f, gy - 18.0f,
+                       highlighted ? 16 : 14, labelColor, true);
+        }
+    };
+    if (track && !race.raceFinished) {
+        if (!race.bestLapGhost.empty()) {
+            drawGhost(race.bestLapGhost, race.sprites, {125, 211, 252, 130},
+                      {125, 211, 252, 195}, "GHOST", false);
+        }
+        if (!race.globalBestLapGhost.empty() &&
+            race.globalBestGhostKey != race.activeRecordKey) {
+            drawGhost(race.globalBestLapGhost, race.globalBestGhostSprites,
+                      {251, 191, 36, 235}, {251, 191, 36, 255}, "REKORD", true);
         }
     }
 
