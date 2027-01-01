@@ -56,6 +56,11 @@ struct RaceState {
     bool engineDestroyed     = false;
     bool onCrossing          = false; // Detekce nájezdu na železniční přejezd (pro zvuk drncání)
     float trainHitCooldown   = 0.0f;  // Ochrana proti opakované srážce s vlakem v jednom snímku
+    bool isJumping           = false; // Skok přes koleje a jedoucí vlak
+    float jumpHeight         = 0.0f;  // Výška skoku nad vozovkou [px]
+    float jumpVel            = 0.0f;  // Svislá rychlost skoku [px/s]
+    bool jumpedOverTrain     = false; // Zda hráč v tomto skoku úspěšně přeskočil vlak
+    float jumpBannerTimer    = 0.0f;  // Časovač oslavného banneru "SKOK PŘES VLAK!"
 
     // Režim Časovka na 3 kola, trvalé rekordy a Ghost nejlepšího kola
     bool timeAttackMode      = false;
@@ -79,6 +84,15 @@ struct RaceState {
     float lastMouseX = -1.0f; // Poslední pozice myši pro automatické přepnutí ovládání
     float cameraRoll = 0.0f;  // Jemné naklopení kamery v ostrých zatáčkách [stupně]
 };
+
+// Přehled rekordů pro vybranou trať a aktuální motocykl (pro zobrazení v SUBMENU).
+struct TrackRecordSummary {
+    double modelBestLap = 0.0;
+    double trackBestLap = 0.0;
+    std::string trackBestModel;
+};
+
+TrackRecordSummary GetTrackRecordSummary(const TrackInfo* track, const MotoData& moto);
 
 // Inicializuje stav jízdy, načte VGA paletu, sprity, uložené rekordy a volitelný režim Časovky.
 void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,

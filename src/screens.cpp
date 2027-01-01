@@ -295,11 +295,45 @@ void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
     DrawUiButton(kBtnPrevModel, "< Model", mouseHD, UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f);
     DrawUiButton(kBtnNextModel, "Model >", mouseHD, UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f);
 
-    // Pravý střední panel: náhled tratě + výběr profilu tratě
+    // Pravý střední panel: náhled tratě, rekord tratě + ztráta modelu a výběr profilu tratě
     DrawRectangleRounded({884, 372, 368, 256}, 0.06f, 8, UI_CARD_BG);
     if (!app.tracks.empty()) {
-        DrawTrackVectorPreview(app.tracks[app.selectedTrackIdx], {904, 382, 328, 160});
-        DrawUiText(app.tracks[app.selectedTrackIdx].name.c_str(), 908, 550, 20, UI_ACCENT_2, true);
+        const TrackInfo& selTrack = app.tracks[app.selectedTrackIdx];
+        DrawTrackVectorPreview(selTrack, {904, 380, 328, 114});
+        DrawUiText(selTrack.name.c_str(), 904, 498, 19, UI_ACCENT_2, true);
+
+        auto fmtRec = [](double sec) -> const char* {
+            if (sec <= 0.0) return "--:--.-";
+            int tt = static_cast<int>(std::round(sec * 10.0));
+            return TextFormat("%02d:%02d.%d", tt / 600, (tt / 10) % 60, tt % 10);
+        };
+        float trackLenKm = selTrack.TotalLengthKm();
+        auto calcAvg = [&](double sec) -> int {
+            if (sec <= 0.0 || trackLenKm <= 0.0f) return 0;
+            return static_cast<int>(std::round(trackLenKm / (sec / 3600.0)));
+        };
+        TrackRecordSummary rec = GetTrackRecordSummary(&selTrack, app.currentMoto);
+        if (rec.trackBestLap > 0.0) {
+            DrawUiText(TextFormat("Rekord: %s · %d km/h (%s)",
+                                  fmtRec(rec.trackBestLap), calcAvg(rec.trackBestLap), rec.trackBestModel.c_str()),
+                       904, 524, 14, Color{74, 222, 128, 255}, true);
+            if (rec.modelBestLap <= 0.0) {
+                DrawUiText("Tento model: zatím bez času", 904, 546, 15, UI_TEXT_MUTED);
+            } else {
+                double diff = rec.modelBestLap - rec.trackBestLap;
+                if (diff <= 0.05) {
+                    DrawUiText(TextFormat("Model: %s · %d km/h (REKORD!)",
+                                          fmtRec(rec.modelBestLap), calcAvg(rec.modelBestLap)),
+                               904, 546, 14, Color{74, 222, 128, 255}, true);
+                } else {
+                    DrawUiText(TextFormat("Model: %s · %d km/h (+%.1f s)",
+                                          fmtRec(rec.modelBestLap), calcAvg(rec.modelBestLap), diff),
+                               904, 546, 14, Color{245, 158, 11, 255}, true);
+                }
+            }
+        } else {
+            DrawUiText("Rekord tratě: zatím bez času", 904, 528, 15, UI_TEXT_MUTED);
+        }
     }
     DrawUiButton(kBtnPrevTrack, "< Trať", mouseHD, UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f);
     DrawUiButton(kBtnNextTrack, "Trať >", mouseHD, UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f);
