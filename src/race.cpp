@@ -5,6 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
 
 namespace {
 
@@ -38,6 +45,144 @@ const char* FormatLapTime(double sec) {
     return TextFormat("%02d:%02d.%d", mins, secs, tenths);
 }
 
+std::string MakeRecordKey(const TrackInfo* track, const MotoData& moto) {
+    std::string tName = track ? track->name : "default";
+    std::string mName = moto.fileStem.empty() ? moto.model : moto.fileStem;
+    for (char& c : tName) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    for (char& c : mName) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    return tName + "|" + mName;
+}
+
+void LoadRaceRecord(const TrackInfo* track, const MotoData& moto,
+                    double& outBestLap, double& outBestTotal) {
+    outBestLap = 0.0;
+    outBestTotal = 0.0;
+    std::string key = MakeRecordKey(track, moto);
+#ifdef __EMSCRIPTEN__
+    char buf[128] = {};
+    int len = EM_ASM_INT({
+        var k = UTF8ToString($0);
+        var raw = localStorage.getItem('motocykly2000_rec_' + k);
+        if (!raw) return 0;
+        var out = stringToUTF8Array(raw, HEAPU8, $1, $2 - 1);
+        HEAPU8[$1 + out] = 0;
+        return out;
+    }, key.c_str(), buf, static_cast<int>(sizeof(buf)));
+    if (len > 0) {
+        std::istringstream iss(buf);
+        char sep = 0;
+        iss >> outBestLap >> sep >> outBestTotal;
+    }
+#else
+    std::ifstream f("records.txt");
+    if (!f.is_open()) return;
+    std::string line;
+    std::string prefix = key + "|";
+    while (std::getline(f, line)) {
+        if (line.rfind(prefix, 0) == 0) {
+            std::istringstream iss(line.substr(prefix.size()));
+            char sep = 0;
+            iss >> outBestLap >> sep >> outBestTotal;
+            break;
+        }
+    }
+#endif
+}
+
+void SaveRaceRecord(const TrackInfo* track, const MotoData& moto,
+                    double bestLap, double bestTotal) {
+    std::string key = MakeRecordKey(track, moto);
+#ifdef __EMSCRIPTEN__
+    std::string val = std::to_string(bestLap) + "," + std::to_string(bestTotal);
+    EM_ASM({
+        var k = UTF8ToString($0);
+        var v = UTF8ToString($1);
+        localStorage.setItem('motocykly2000_rec_' + k, v);
+    }, key.c_str(), val.c_str());
+#else
+    std::vector<std::string> lines;
+    std::string prefix = key + "|";
+    bool updated = false;
+    {
+        std::ifstream f("records.txt");
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.rfind(prefix, 0) == 0) {
+                lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal));
+                updated = true;
+            } else if (!line.empty()) {
+                lines.push_back(line);
+            }
+        }
+    }
+    if (!updated) {
+        lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal));
+    }
+    std::ofstream out("records.txt", std::ios::trunc);
+    for (const auto& l : lines) out << l << '\n';
+#endif
+}
+
+bool EvalGhostAt(const std::vector<GhostSample>& ghost, float lapSec, GhostSample& out) {
+    if (ghost.size() < 2) return false;
+    if (lapSec <= ghost.front().time) {
+        out = ghost.front();
+        return true;
+    }
+    if (lapSec >= ghost.back().time) return false;
+    auto it = std::lower_bound(ghost.begin(), ghost.end(), lapSec,
+                               [](const GhostSample& s, float t) { return s.time < t; });
+    if (it == ghost.begin() || it == ghost.end()) return false;
+    const GhostSample& a = *(it - 1);
+    const GhostSample& b = *it;
+    float span = std::max(0.001f, b.time - a.time);
+    float f = std::clamp((lapSec - a.time) / span, 0.0f, 1.0f);
+    out.time = lapSec;
+    out.posKm = a.posKm + (b.posKm - a.posKm) * f;
+    out.pm = a.pm + (b.pm - a.pm) * f;
+    out.poloha = (f < 0.5f) ? a.poloha : b.poloha;
+    out.wheelie = (f < 0.5f) ? a.wheelie : b.wheelie;
+    return true;
+}
+
+bool EvalGhostTimeAtPos(const std::vector<GhostSample>& ghost, float posKm, float& outTime) {
+    if (ghost.size() < 2) return false;
+    if (posKm < ghost.front().posKm || posKm > ghost.back().posKm) return false;
+    for (size_t i = 1; i < ghost.size(); ++i) {
+        if (ghost[i].posKm >= posKm) {
+            float span = std::max(0.0001f, ghost[i].posKm - ghost[i - 1].posKm);
+            float f = std::clamp((posKm - ghost[i - 1].posKm) / span, 0.0f, 1.0f);
+            outTime = ghost[i - 1].time + (ghost[i].time - ghost[i - 1].time) * f;
+            return true;
+        }
+    }
+    return false;
+}
+
+struct CrossingState {
+    float gateClose = 0.0f;     // 0 = závory nahoře, 1 = závory dole
+    bool warning = false;       // Červená výstražná světla a cinkání
+    bool trainActive = false;   // Vlak právě projíždí přes přejezd
+    float trainProgress = 0.0f; // 0..1 průjezd zleva doprava
+};
+
+CrossingState EvalCrossingState(double nowSec) {
+    CrossingState st{};
+    double cycle = std::fmod(std::max(0.0, nowSec), 20.0);
+    if (cycle >= 9.0 && cycle < 12.0) {
+        st.gateClose = static_cast<float>((cycle - 9.0) / 3.0);
+        st.warning = true;
+    } else if (cycle >= 12.0 && cycle < 17.0) {
+        st.gateClose = 1.0f;
+        st.warning = true;
+        st.trainActive = true;
+        st.trainProgress = static_cast<float>((cycle - 12.0) / 5.0);
+    } else if (cycle >= 17.0) {
+        st.gateClose = 1.0f - static_cast<float>((cycle - 17.0) / 3.0);
+    }
+    return st;
+}
+
 void SpawnSmoke(RaceState& race, float ox, float oy, Color c, float baseRad,
                 float lifeMax, float vxSpread, float vyMin, float vyMax) {
     if (race.smokeParticles.size() >= 110) return;
@@ -53,24 +198,40 @@ void SpawnSmoke(RaceState& race, float ox, float oy, Color c, float baseRad,
     race.smokeParticles.push_back(sp);
 }
 
-void UpdateEngineOverheat(RaceState& race, float dt, bool lmb, float maxNeutralRpm, EngineAudio& audio) {
+void UpdateEngineOverheat(RaceState& race, const MotoData& moto, float dt,
+                          bool lmb, float maxNeutralRpm, EngineAudio& audio) {
     float engX = 640.0f + race.pm * 2.0f;
     float engY = 538.0f;
 
     // Držení plného plynu na neutrál v omezovači přehřeje motor a po 10 s jej zničí.
-    if (!race.engineDestroyed && race.stupen == 0 && lmb && race.otacky >= maxNeutralRpm * 0.99f) {
+    // Při jízdě na kvalt v červeném poli (hlavně pomalu do kopce) se motor také mírně zahřívá,
+    // ale náporové chlazení vzduchem při vyšší rychlosti jej rychle ochlazuje.
+    bool neutralLimiter = (race.stupen == 0 && lmb && race.otacky >= maxNeutralRpm * 0.99f);
+    bool redlineLoad = (race.stupen > 0 && lmb && moto.c_ot > 0 && race.otacky >= moto.c_ot * 0.96f);
+    float airflowCooling = 0.9f + std::min(2.2f, race.rychlost / 75.0f);
+
+    if (!race.engineDestroyed && neutralLimiter) {
         race.neutralMaxRpmTimer += dt;
-        if (race.neutralMaxRpmTimer >= 10.0f) {
-            race.engineDestroyed = true;
-            race.wheelie = false;
-            audio.TriggerBreakdown();
-            for (int i = 0; i < 22; ++i) {
-                Color puff = (i < 6) ? Color{251, 146, 60, 220} : Color{75, 85, 99, 210};
-                SpawnSmoke(race, engX, engY, puff, 12.0f, 1.4f + (i % 5) * 0.25f, 85.0f, 65.0f, 165.0f);
-            }
+    } else if (!race.engineDestroyed && redlineLoad) {
+        float slopeHeat = (race.currentSlope > 0.0f) ? (race.currentSlope * 1.15f) : 0.0f;
+        float heatRate = (0.48f + slopeHeat) - (race.rychlost / 180.0f) * 0.75f;
+        if (heatRate > 0.0f) {
+            race.neutralMaxRpmTimer += dt * heatRate;
+        } else {
+            race.neutralMaxRpmTimer = std::max(0.0f, race.neutralMaxRpmTimer + dt * heatRate);
         }
     } else if (!race.engineDestroyed) {
-        race.neutralMaxRpmTimer = std::max(0.0f, race.neutralMaxRpmTimer - dt * 1.5f);
+        race.neutralMaxRpmTimer = std::max(0.0f, race.neutralMaxRpmTimer - dt * airflowCooling);
+    }
+
+    if (!race.engineDestroyed && race.neutralMaxRpmTimer >= 10.0f) {
+        race.engineDestroyed = true;
+        race.wheelie = false;
+        audio.TriggerBreakdown();
+        for (int i = 0; i < 22; ++i) {
+            Color puff = (i < 6) ? Color{251, 146, 60, 220} : Color{75, 85, 99, 210};
+            SpawnSmoke(race, engX, engY, puff, 12.0f, 1.4f + (i % 5) * 0.25f, 85.0f, 65.0f, 165.0f);
+        }
     }
 
     if (race.engineDestroyed) {
@@ -135,6 +296,23 @@ float CalcAeroDragKmh(int typ_m, float speedKmh, float dt60) {
     return aeroCoeff * speedKmh * speedKmh * dt60;
 }
 
+// Relativní hmotnost / setrvačnost motocyklu podle kategorie (1 = Chopper, 2 = Silniční, 3 = Cross).
+float CalcCategoryInertia(int typ_m) {
+    if (typ_m == 1) return 1.22f; // Těžší chopper: pomalejší akcelerace i delší doběh
+    if (typ_m == 3) return 0.84f; // Lehčí crosska: rychlé reakce na plyn i brzdu
+    return 1.00f;                 // Silniční: výchozí hodnota
+}
+
+// Účinek brzd podle povrchu (asfalt vs. tráva), náklonu a kategorie motocyklu.
+float CalcBrakeDecelKmh(int typ_m, bool onGrass, float leanNorm, float baseDecel) {
+    float surfMult = 1.0f;
+    if (onGrass) {
+        surfMult = (typ_m == 3) ? 0.80f : ((typ_m == 1) ? 0.60f : 0.50f);
+    }
+    float leanPenalty = 1.0f - 0.30f * std::clamp(leanNorm * leanNorm, 0.0f, 1.0f);
+    return (baseDecel * surfMult * leanPenalty) / CalcCategoryInertia(typ_m);
+}
+
 void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* track,
                  Vector2 mouseHD, bool soundMuted) {
     int currentLap = 1;
@@ -147,22 +325,51 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
         }
     }
 
-    // Levý horní panel s časem kola, rekordem, maximální rychlostí, postupem tratí a sklonem vozovky.
-    DrawRectangleRounded({24, 20, 365, 166}, 0.18f, 8, {15, 18, 24, 195});
-    double currentLapSec = std::max(0.0, GetTime() - race.lapStartTime);
-    DrawUiText(TextFormat("KOLO %d: %s", currentLap, FormatLapTime(currentLapSec)), 44, 30, 21, UI_TEXT_MAIN, true);
+    // Levý horní panel s časem kola, rekordem, Ghostem, maximální rychlostí, postupem tratí a sklonem vozovky.
+    bool hasGhost = !race.bestLapGhost.empty();
+    float hudH = hasGhost ? 190.0f : 166.0f;
+    DrawRectangleRounded({24, 20, 365, hudH}, 0.16f, 8, {15, 18, 24, 195});
+    double currentLapSec = race.raceFinished
+        ? race.lastLapTime
+        : std::max(0.0, GetTime() - race.lapStartTime);
+    const char* lapTitle = race.timeAttackMode
+        ? TextFormat("KOLO %d/%d: %s", std::min(currentLap, race.targetLaps), race.targetLaps, FormatLapTime(currentLapSec))
+        : TextFormat("KOLO %d: %s", currentLap, FormatLapTime(currentLapSec));
+    DrawUiText(lapTitle, 44, 30, 21, UI_TEXT_MAIN, true);
+    double dispBest = race.bestLapTime;
+    if (race.savedBestLap > 0.0 && (dispBest <= 0.0 || race.savedBestLap < dispBest)) dispBest = race.savedBestLap;
     DrawUiText(TextFormat("NEJ: %s  |  MAX: %d km/h",
-                          FormatLapTime(race.bestLapTime), static_cast<int>(std::round(race.maxSpeedKmh))),
-               44, 58, 17, (race.bestLapTime > 0.0) ? Color{74, 222, 128, 255} : UI_TEXT_MUTED, true);
-    DrawUiText(TextFormat("TRASA: %.2f km (%.0f%%)", race.km, lapProgress * 100.0f), 44, 84, 19, UI_ACCENT_2);
+                          FormatLapTime(dispBest), static_cast<int>(std::round(race.maxSpeedKmh))),
+               44, 58, 17, (dispBest > 0.0) ? Color{74, 222, 128, 255} : UI_TEXT_MUTED, true);
+    float yShift = 0.0f;
+    if (hasGhost) {
+        double ghostLapSec = race.bestLapGhost.back().time;
+        float posInLap = 0.0f;
+        if (track && track->TotalLengthKm() > 0.0f) {
+            posInLap = std::fmod(race.km, track->TotalLengthKm());
+            if (posInLap < 0.0f) posInLap += track->TotalLengthKm();
+        }
+        float ghostTimeAtMe = 0.0f;
+        if (!race.raceFinished && EvalGhostTimeAtPos(race.bestLapGhost, posInLap, ghostTimeAtMe)) {
+            float delta = static_cast<float>(currentLapSec) - ghostTimeAtMe;
+            Color dCol = (delta <= 0.0f) ? Color{74, 222, 128, 255} : Color{248, 113, 113, 255};
+            DrawUiText(TextFormat("GHOST: %s  (%+.1f s)", FormatLapTime(ghostLapSec), delta),
+                       44, 82, 17, dCol, true);
+        } else {
+            DrawUiText(TextFormat("GHOST: %s", FormatLapTime(ghostLapSec)),
+                       44, 82, 17, Color{125, 211, 252, 255}, true);
+        }
+        yShift = 24.0f;
+    }
+    DrawUiText(TextFormat("TRASA: %.2f km (%.0f%%)", race.km, lapProgress * 100.0f), 44, 84 + yShift, 19, UI_ACCENT_2);
     int slopePct = static_cast<int>(std::round(race.currentSlope * 10.0f));
     const char* slopeLabel = (slopePct > 1)
         ? TextFormat("SKLON: +%d%% (DO KOPCE)", slopePct)
         : (slopePct < -1 ? TextFormat("SKLON: %d%% (Z KOPCE)", slopePct) : "SKLON: 0% (ROVINA)");
     Color slopeCol = (slopePct > 1) ? Color{245, 158, 11, 255} : (slopePct < -1 ? UI_ACCENT_2 : UI_TEXT_MUTED);
-    DrawUiText(slopeLabel, 44, 112, 18, slopeCol);
-    DrawRectangleRounded({44, 144, 320, 12}, 0.5f, 4, UI_CARD_BG);
-    DrawRectangleRounded({44, 144, std::max(8.0f, 320.0f * lapProgress), 12}, 0.5f, 4, UI_ACCENT);
+    DrawUiText(slopeLabel, 44, 112 + yShift, 18, slopeCol);
+    DrawRectangleRounded({44, 144 + yShift, 320, 12}, 0.5f, 4, UI_CARD_BG);
+    DrawRectangleRounded({44, 144 + yShift, std::max(8.0f, 320.0f * lapProgress), 12}, 0.5f, 4, UI_ACCENT);
 
     // Horní stavové bannery (zničení motoru, přehřátí, ostrá zatáčka, wheelie).
     if (race.engineDestroyed) {
@@ -218,11 +425,42 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
                 }
             }
             if (nearFeat == TrackFeature::CROSSING) {
-                DrawRectangleRounded({430, 20, 420, 46}, 0.3f, 8, {245, 158, 11, 228});
-                const char* msg = (featDistM > 0)
-                    ? TextFormat("ŽELEZNIČNÍ PŘEJEZD za %d m", featDistM)
-                    : "POZOR: ŽELEZNIČNÍ PŘEJEZD!";
-                DrawUiTextCentered(msg, {430, 20, 420, 46}, 21, UI_BG_DARK, true);
+                CrossingState cs = EvalCrossingState(GetTime());
+                if (cs.trainActive) {
+                    float idealJumpM = std::max(10.0f, race.rychlost * (0.50f / 3.6f));
+                    bool inJumpWindow = (race.rychlost >= 45.0f && featDistM > 0 &&
+                                         featDistM <= static_cast<int>(idealJumpM * 1.7f + 12.0f));
+                    if (race.isJumping) {
+                        DrawRectangleRounded({430, 20, 420, 50}, 0.3f, 8, {56, 189, 248, 235});
+                        DrawUiTextCentered("V LETU PŘES PŘEJEZD!", {430, 20, 420, 50}, 22, UI_BG_DARK, true);
+                    } else if (inJumpWindow) {
+                        DrawRectangleRounded({360, 20, 560, 52}, 0.3f, 8, {34, 197, 94, 245});
+                        DrawUiTextCentered(">>> TEĎ SKOČ!  [SPACE] <<<", {360, 20, 560, 52}, 25, UI_BG_DARK, true);
+                    } else if (featDistM > 0 && race.rychlost >= 45.0f) {
+                        int waitM = std::max(0, featDistM - static_cast<int>(idealJumpM));
+                        DrawRectangleRounded({340, 20, 600, 50}, 0.3f, 8, {230, 57, 70, 240});
+                        DrawUiTextCentered(TextFormat("VLAK!  SKOČ ZA %d m  (SPACE)", waitM),
+                                           {340, 20, 600, 50}, 22, WHITE, true);
+                    } else {
+                        DrawRectangleRounded({360, 20, 560, 50}, 0.3f, 8, {230, 57, 70, 240});
+                        DrawUiTextCentered("STŮJ! PROJÍŽDÍ VLAK!  (SPACE = SKOK)", {360, 20, 560, 50}, 21, WHITE, true);
+                    }
+                } else if (cs.warning) {
+                    DrawRectangleRounded({390, 20, 500, 50}, 0.3f, 8, {230, 57, 70, 232});
+                    const char* msg = (featDistM > 0)
+                        ? TextFormat("ZÁVORY SE SPOUŠTÍ za %d m – BRZDI!", featDistM)
+                        : "ZÁVORY SE SPOUŠTÍ – STŮJ!";
+                    DrawUiTextCentered(msg, {390, 20, 500, 50}, 21, WHITE, true);
+                } else {
+                    DrawRectangleRounded({430, 20, 420, 46}, 0.3f, 8, {245, 158, 11, 228});
+                    const char* msg = (featDistM > 0)
+                        ? TextFormat("ŽELEZNIČNÍ PŘEJEZD za %d m", featDistM)
+                        : "POZOR: ŽELEZNIČNÍ PŘEJEZD!";
+                    DrawUiTextCentered(msg, {430, 20, 420, 46}, 21, UI_BG_DARK, true);
+                }
+            } else if (race.jumpBannerTimer > 0.0f) {
+                DrawRectangleRounded({470, 20, 340, 46}, 0.3f, 8, {34, 197, 94, 235});
+                DrawUiTextCentered("SKOK PŘES VLAK!", {470, 20, 340, 46}, 22, UI_BG_DARK, true);
             } else if (nearFeat == TrackFeature::TUNNEL) {
                 DrawRectangleRounded({470, 20, 340, 46}, 0.3f, 8, {56, 189, 248, 220});
                 const char* msg = (featDistM > 0)
@@ -375,7 +613,81 @@ void DrawHorizonBackdrop(const RaceState& race, float horizonY) {
 
 } // namespace
 
-void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
+TrackRecordSummary GetTrackRecordSummary(const TrackInfo* track, const MotoData& moto) {
+    TrackRecordSummary sum{};
+    if (!track) return sum;
+
+    std::string tName = track->name;
+    std::string mName = moto.fileStem.empty() ? moto.model : moto.fileStem;
+    for (char& c : tName) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    for (char& c : mName) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    std::string prefix = tName + "|";
+
+    auto consider = [&](const std::string& modelKey, double bestLap) {
+        if (bestLap <= 0.0) return;
+        if (modelKey == mName && (sum.modelBestLap <= 0.0 || bestLap < sum.modelBestLap)) {
+            sum.modelBestLap = bestLap;
+        }
+        if (sum.trackBestLap <= 0.0 || bestLap < sum.trackBestLap) {
+            sum.trackBestLap = bestLap;
+            sum.trackBestModel = modelKey;
+        }
+    };
+
+#ifdef __EMSCRIPTEN__
+    char buf[4096] = {};
+    int len = EM_ASM_INT({
+        var pref = 'motocykly2000_rec_' + UTF8ToString($0);
+        var parts = [];
+        for (var i = 0; i < localStorage.length; ++i) {
+            var k = localStorage.key(i);
+            if (k && k.indexOf(pref) === 0) {
+                var model = k.substring(pref.length);
+                var val = localStorage.getItem(k) || "";
+                parts.push(model + '=' + val);
+            }
+        }
+        var joined = parts.join('\n');
+        var out = stringToUTF8Array(joined, HEAPU8, $1, $2 - 1);
+        HEAPU8[$1 + out] = 0;
+        return out;
+    }, prefix.c_str(), buf, static_cast<int>(sizeof(buf)));
+    if (len > 0) {
+        std::istringstream iss(buf);
+        std::string line;
+        while (std::getline(iss, line)) {
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string modelKey = line.substr(0, eq);
+            std::istringstream viss(line.substr(eq + 1));
+            double lap = 0.0, tot = 0.0;
+            char sep = 0;
+            viss >> lap >> sep >> tot;
+            consider(modelKey, lap);
+        }
+    }
+#else
+    std::ifstream f("records.txt");
+    if (f.is_open()) {
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.rfind(prefix, 0) != 0) continue;
+            size_t bar = line.find('|', prefix.size());
+            if (bar == std::string::npos) continue;
+            std::string modelKey = line.substr(prefix.size(), bar - prefix.size());
+            std::istringstream viss(line.substr(bar + 1));
+            double lap = 0.0, tot = 0.0;
+            char sep = 0;
+            viss >> lap >> sep >> tot;
+            consider(modelKey, lap);
+        }
+    }
+#endif
+    return sum;
+}
+
+void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
+              const TrackInfo* track, bool timeAttack) {
     LoadVgaPalette("barvy.pal");
     race.sprites.Unload();
     race.sprites.Load(moto.typ_m);
@@ -400,6 +712,13 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
     race.brakeSmokeTimer    = 0.0f;
     race.overRevTimer       = 0.0f;
     race.engineDestroyed    = false;
+    race.onCrossing         = false;
+    race.trainHitCooldown   = 0.0f;
+    race.isJumping          = false;
+    race.jumpHeight         = 0.0f;
+    race.jumpVel            = 0.0f;
+    race.jumpedOverTrain    = false;
+    race.jumpBannerTimer    = 0.0f;
     race.paused             = false;
     race.autoShiftCooldown  = 0.0f;
     race.useKeySteer        = false;
@@ -416,6 +735,24 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
     race.maxSpeedKmh    = 0.0f;
     race.lapBannerTimer = 0.0f;
     race.lapBannerIsBest = false;
+    race.timeAttackMode = timeAttack;
+    race.targetLaps     = 3;
+    race.raceFinished   = false;
+    race.totalFinishTime = 0.0;
+    race.newTotalRecord = false;
+    race.currentLapGhost.clear();
+    race.ghostSampleTimer = 0.0f;
+    race.activeRecordKey = MakeRecordKey(track, moto);
+    auto ghostIt = race.ghostByKey.find(race.activeRecordKey);
+    if (ghostIt != race.ghostByKey.end()) {
+        race.bestLapGhost = ghostIt->second;
+    } else {
+        race.bestLapGhost.clear();
+    }
+    LoadRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+    if (race.savedBestLap > 0.0) {
+        race.bestLapTime = race.savedBestLap;
+    }
 }
 
 bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
@@ -438,9 +775,24 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         if (race.paused) audio.Update(0.0f, false, false);
     }
 
+    if (race.raceFinished) {
+        if (IsKeyPressed(KEY_R)) {
+            InitRace(race, moto, audio, track, race.timeAttackMode);
+            return false;
+        }
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+            race.raceFinished = false;
+            race.timeAttackMode = false;
+            race.lapStartTime = GetTime();
+            return false;
+        }
+        audio.Update(0.0f, false, false);
+        return false;
+    }
+
     if (race.paused) {
         if (IsKeyPressed(KEY_R)) {
-            InitRace(race, moto, audio);
+            InitRace(race, moto, audio, track, race.timeAttackMode);
             return false;
         }
         // Pozastavíme i běh časomíry kola.
@@ -451,7 +803,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     }
 
     if (race.engineDestroyed && IsKeyPressed(KEY_R)) {
-        InitRace(race, moto, audio);
+        InitRace(race, moto, audio, track, race.timeAttackMode);
         return false;
     }
 
@@ -541,19 +893,22 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     // Aktuální zakřivení a sklon přímo pod motorkou (plynulost zajišťují samotné úseky tratě).
     race.currentCurve = track ? track->EvaluateCurvatureAt(race.km) : 0.0f;
     race.currentSlope = track ? track->EvaluateSlopeAt(race.km) : 0.0f;
+    float catInertia = CalcCategoryInertia(moto.typ_m);
+    bool onGrassNow = (std::abs(race.pm) > 160.0f);
+    float leanNorm = std::clamp(std::abs(mx - 320.0f) / 280.0f, 0.0f, 1.0f);
     if (gasOn) {
         if (race.stupen == 0) {
             race.otacky += 2.0f * plus_ot;
         } else {
             float rpmRatio = (moto.c_ot > 0) ? (race.otacky / static_cast<float>(moto.c_ot)) : 0.0f;
-            race.otacky += plus_ot * CalcEngineTorqueFactor(moto.typ_m, rpmRatio) / (race.stupen + 1);
+            race.otacky += plus_ot * CalcEngineTorqueFactor(moto.typ_m, rpmRatio) / ((race.stupen + 1) * catInertia);
         }
     } else if (race.engineDestroyed) {
         race.otacky -= std::max(250.0f, static_cast<float>(moto.max_ot) * 1.8f) * dt;
     } else if (race.stupen > 0) {
         // Brzdění motorem bez plynu: silnější na nižší stupně; z kopce motor stále lehce brzdí.
-        float engineBrake = plus_ot * 0.55f / (race.stupen + 1);
-        float slopeEffect = race.currentSlope * 0.42f * plus_ot;
+        float engineBrake = (plus_ot * 0.55f / (race.stupen + 1)) / catInertia;
+        float slopeEffect = (race.currentSlope * 0.42f * plus_ot) / catInertia;
         float decel = (race.currentSlope < 0.0f)
             ? std::max(engineBrake * 0.35f, engineBrake + slopeEffect)
             : (engineBrake + slopeEffect);
@@ -564,11 +919,12 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
 
     // Vliv sklonu vozovky pod plynem: do kopce motor ztrácí tah, z kopce pomáhá zrychlovat.
     if (gasOn && race.stupen > 0 && race.rychlost > 1.0f) {
-        race.otacky -= race.currentSlope * 0.42f * plus_ot;
+        race.otacky -= (race.currentSlope * 0.42f * plus_ot) / catInertia;
     }
 
     if (rmb && !lmb && race.stupen != 0) {
-        race.rychlost = std::max(0.0f, race.rychlost - 1.5f * dt60);
+        float brakeDecel = CalcBrakeDecelKmh(moto.typ_m, onGrassNow, leanNorm, 1.5f);
+        race.rychlost = std::max(0.0f, race.rychlost - brakeDecel * dt60);
         if (moto.konst[race.stupen] > 0.0f) race.otacky = race.rychlost / moto.konst[race.stupen];
     }
 
@@ -610,10 +966,13 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
             else if (!lmb) race.otacky -= 2.0f * plus_ot;
             race.otacky = std::clamp(race.otacky, idleRpm, maxNeutralRpm);
 
-            if (rmb) race.speedNeutral -= 2.5f * dt60;
-            race.speedNeutral -= race.currentSlope * 0.45f * dt60;
-            race.speedNeutral -= CalcAeroDragKmh(moto.typ_m, race.speedNeutral, dt60);
-            race.speedNeutral = std::max(0.0f, race.speedNeutral - 0.15f * dt60);
+            if (rmb) {
+                float brakeDecel = CalcBrakeDecelKmh(moto.typ_m, onGrassNow, leanNorm, 2.5f);
+                race.speedNeutral -= brakeDecel * dt60;
+            }
+            race.speedNeutral -= (race.currentSlope * 0.45f * dt60) / catInertia;
+            race.speedNeutral -= CalcAeroDragKmh(moto.typ_m, race.speedNeutral, dt60) / catInertia;
+            race.speedNeutral = std::max(0.0f, race.speedNeutral - (0.15f / catInertia) * dt60);
             race.rychlost = race.speedNeutral;
         }
     } else {
@@ -673,9 +1032,59 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         }
     }
 
-    UpdateEngineOverheat(race, dt, lmb, maxNeutralRpm, audio);
+    UpdateEngineOverheat(race, moto, dt, lmb, maxNeutralRpm, audio);
 
-    if (!race.engineDestroyed && IsKeyPressed(KEY_SPACE) && (race.stupen == 1 || race.stupen == 2) &&
+    // Zjistíme blízkost přejezdu v předstihu (velké okno 220 m), aby SPACE před vlakem vždy bezpečně skočil.
+    bool nearCrossingForJump = false;
+    if (track) {
+        for (float d = 0.0f; d <= 0.22f; d += 0.02f) {
+            if (track->EvaluateFeatureAt(race.km + d) == TrackFeature::CROSSING) {
+                nearCrossingForJump = true;
+                break;
+            }
+        }
+    }
+
+    // Skok přes koleje a projíždějící vlak (velké a benevolentní okno).
+    bool wantJump = (!race.engineDestroyed && !race.isJumping && race.rychlost >= 30.0f &&
+                     ((IsKeyPressed(KEY_SPACE) && nearCrossingForJump) || IsKeyPressed(KEY_J)));
+    if (wantJump) {
+        race.isJumping = true;
+        race.jumpVel = 680.0f;
+        race.jumpHeight = 12.0f;
+        race.jumpedOverTrain = false;
+        race.wheelie = false;
+        if (!soundMuted) audio.Beep(660.0f, 0.07f);
+    }
+
+    if (race.isJumping) {
+        CrossingState airCs = EvalCrossingState(GetTime());
+        bool overActiveCrossing = (track && track->EvaluateFeatureAt(race.km) == TrackFeature::CROSSING &&
+                                   airCs.trainActive);
+        race.jumpHeight += race.jumpVel * dt;
+        race.jumpVel -= 780.0f * dt;
+        // Dokud jsi nad projíždějícím vlakem, nenechá tě to dopadnout na něj — bezpečně jej přeletíš až za koleje.
+        if (overActiveCrossing && race.jumpHeight < 95.0f) {
+            race.jumpHeight = 95.0f;
+            race.jumpVel = std::max(0.0f, race.jumpVel);
+        }
+        if (race.jumpHeight <= 0.0f) {
+            race.jumpHeight = 0.0f;
+            race.jumpVel = 0.0f;
+            race.isJumping = false;
+            race.jumpedOverTrain = false;
+            constexpr float kBikeT = (644.0f - 352.0f) / (720.0f - 352.0f);
+            float wheelX = 640.0f + race.pm * (1.0f - 0.65f * kBikeT) * 2.0f;
+            for (int i = 0; i < 6; ++i) {
+                SpawnSmoke(race, wheelX, 646.0f, {203, 213, 225, 165}, 7.0f, 0.55f, 58.0f, 18.0f, 52.0f);
+            }
+            if (!soundMuted) audio.TriggerShiftClunk();
+        }
+    }
+    race.jumpBannerTimer = std::max(0.0f, race.jumpBannerTimer - dt);
+
+    if (!race.engineDestroyed && !race.isJumping && !nearCrossingForJump &&
+        IsKeyPressed(KEY_SPACE) && (race.stupen == 1 || race.stupen == 2) &&
         lmb && race.otacky > moto.c_ot * 0.30f && race.otacky < moto.c_ot * 0.98f) {
         race.wheelie = true;
     }
@@ -733,17 +1142,57 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     if (track) {
         float totalLen = track->TotalLengthKm();
         if (totalLen > 0.0f) {
+            float posInLap = std::fmod(race.km, totalLen);
+            if (posInLap < 0.0f) posInLap += totalLen;
+
+            // Záznam ducha (Ghost) každých 0.1 s (10 Hz).
+            race.ghostSampleTimer += dt;
+            if (race.ghostSampleTimer >= 0.10f && race.currentLapGhost.size() < 3600) {
+                race.ghostSampleTimer = 0.0f;
+                int polohaNow = std::clamp(static_cast<int>(mx / 92.0f), 0, 6);
+                if (race.rychlost <= 0.5f) polohaNow = 3;
+                if (race.wheelie) polohaNow = std::clamp(polohaNow, 2, 4);
+                GhostSample gs{};
+                gs.time = static_cast<float>(std::max(0.0, GetTime() - race.lapStartTime));
+                gs.posKm = posInLap;
+                gs.pm = race.pm;
+                gs.poloha = polohaNow;
+                gs.wheelie = race.wheelie;
+                race.currentLapGhost.push_back(gs);
+            }
+
             int newLap = static_cast<int>(race.km / totalLen) + 1;
             if (newLap > race.currentLap) {
                 double now = GetTime();
                 double lapTime = now - race.lapStartTime;
                 race.lastLapTime = lapTime;
-                race.lapBannerIsBest = (race.bestLapTime <= 0.0 || lapTime < race.bestLapTime);
-                if (race.lapBannerIsBest) race.bestLapTime = lapTime;
+                bool isBestLap = (race.bestLapTime <= 0.0 || lapTime < race.bestLapTime);
+                race.lapBannerIsBest = isBestLap;
+                if (isBestLap) {
+                    race.bestLapTime = lapTime;
+                    race.savedBestLap = lapTime;
+                    race.bestLapGhost = race.currentLapGhost;
+                    race.ghostByKey[race.activeRecordKey] = race.currentLapGhost;
+                    SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+                }
+                race.currentLapGhost.clear();
+                race.ghostSampleTimer = 0.0f;
                 race.lapStartTime = now;
                 race.currentLap = newLap;
                 race.lapBannerTimer = 3.5f;
-                audio.Beep(race.lapBannerIsBest ? 1046.0f : 784.0f, 0.12f);
+
+                if (race.timeAttackMode && race.currentLap > race.targetLaps) {
+                    race.raceFinished = true;
+                    race.totalFinishTime = now - race.raceStartTime;
+                    race.newTotalRecord = (race.savedBestTotal <= 0.0 || race.totalFinishTime < race.savedBestTotal);
+                    if (race.newTotalRecord) {
+                        race.savedBestTotal = race.totalFinishTime;
+                        SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+                    }
+                    audio.Beep(race.newTotalRecord ? 1318.0f : 988.0f, 0.22f);
+                } else {
+                    audio.Beep(isBestLap ? 1046.0f : 784.0f, 0.12f);
+                }
             }
         }
     }
@@ -779,9 +1228,62 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     float targetRoll = std::clamp(-race.currentCurve * (race.rychlost / 115.0f), -3.8f, 3.8f);
     race.cameraRoll += (targetRoll - race.cameraRoll) * std::min(1.0f, dt * 5.5f);
 
+    race.trainHitCooldown = std::max(0.0f, race.trainHitCooldown - dt);
+    bool inTunnel = false;
+    bool nearCrossing = false;
+    bool crossingNow = false;
+    bool trainNearNow = false;
+    if (track) {
+        TrackFeature curFeat = track->EvaluateFeatureAt(race.km);
+        inTunnel = (curFeat == TrackFeature::TUNNEL);
+        crossingNow = (curFeat == TrackFeature::CROSSING);
+        nearCrossing = crossingNow;
+        if (!nearCrossing) {
+            for (float d = 0.02f; d <= 0.16f; d += 0.02f) {
+                if (track->EvaluateFeatureAt(race.km + d) == TrackFeature::CROSSING) {
+                    nearCrossing = true;
+                    break;
+                }
+            }
+        }
+        if (nearCrossing) {
+            CrossingState cs = EvalCrossingState(GetTime());
+            trainNearNow = cs.trainActive;
+            // Srážka s projíždějícím vlakem na přejezdu (jakýkoli aktivní skok vlak bezpečně přeskočí).
+            if (crossingNow && cs.trainActive && race.rychlost > 8.0f && race.trainHitCooldown <= 0.0f) {
+                if (race.isJumping) {
+                    if (!race.jumpedOverTrain) {
+                        race.jumpedOverTrain = true;
+                        race.jumpBannerTimer = 2.2f;
+                        if (!soundMuted) audio.Beep(1046.0f, 0.14f);
+                    }
+                } else {
+                    race.rychlost = 0.0f;
+                    race.speedNeutral = 0.0f;
+                    race.stupen = 0;
+                    race.wheelie = false;
+                    race.launchSlip = false;
+                    race.trainHitCooldown = 1.2f;
+                    audio.TriggerOverRevSkid(0.45f);
+                    audio.TriggerCrossingBump();
+                    float hitX = 640.0f + race.pm * 1.4f;
+                    for (int i = 0; i < 16; ++i) {
+                        Color spCol = (i % 2 == 0) ? Color{251, 191, 36, 235} : Color{226, 232, 240, 210};
+                        SpawnSmoke(race, hitX, 600.0f, spCol, 9.0f, 0.9f, 95.0f, 45.0f, 120.0f);
+                    }
+                }
+            }
+        }
+    }
+    if (crossingNow && !race.onCrossing && !race.isJumping && race.rychlost > 8.0f && !soundMuted) {
+        audio.TriggerCrossingBump();
+    }
+    race.onCrossing = crossingNow;
+
     race.bstupen = race.stupen;
 
-    audio.Update(race.otacky, gasOn, !soundMuted, moto.typ_m, onGrass, race.rychlost);
+    audio.Update(race.otacky, gasOn, !soundMuted, moto.typ_m, onGrass, race.rychlost,
+                 inTunnel, nearCrossing, trainNearNow);
     return false;
 }
 
@@ -1008,11 +1510,10 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         float railGap = bedH * 0.28f;
                         float railThick = 1.5f + t * 3.5f;
 
-                        // Lože, pražce i kolejnice mají perspektivní šířku podle vozovky.
-                        float trackHalfW = halfW * 1.35f;
-                        float trackLeft = cx - trackHalfW;
-                        float trackRight = cx + trackHalfW;
-                        DrawRectangleRec({trackLeft, y - bedH * 0.5f, trackHalfW * 2.0f, bedH},
+                        // Lože, pražce i kolejnice vedou přes celou šířku obrazovky (silnici i trávu).
+                        float trackLeft = -120.0f;
+                        float trackRight = static_cast<float>(VIRT_W) + 120.0f;
+                        DrawRectangleRec({trackLeft, y - bedH * 0.5f, trackRight - trackLeft, bedH},
                                          {68, 62, 58, 240});
                         float tieStep = 4.0f + t * 26.0f;
                         float tieW = 1.5f + t * 6.0f;
@@ -1025,7 +1526,35 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         DrawLineEx({trackLeft, y + railGap}, {trackRight, y + railGap},
                                    railThick, {205, 214, 226, 255});
 
-                        // Výstražný kříž a zvednutá červenobílá závora po obou stranách silnice.
+                        // Odrazová zóna (pulzující zelený/žlutý pás) na silnici před přejezdem, když jede vlak.
+                        CrossingState cs = EvalCrossingState(GetTime());
+                        if (cs.trainActive && race.rychlost >= 45.0f) {
+                            float jumpDeltaKm = deltaKm - std::max(0.010f, race.rychlost * (0.50f / 3600.0f));
+                            if (jumpDeltaKm >= -0.005f && jumpDeltaKm <= kFeatureDrawDistKm) {
+                                float jt = jumpDeltaKm >= 0.0f
+                                    ? tBike * (1.0f - std::sqrt(jumpDeltaKm / kFeatureDrawDistKm))
+                                    : tBike * (1.0f - jumpDeltaKm / kFeatureDrawDistKm);
+                                jt = std::clamp(jt, 0.02f, 0.995f);
+                                float jfIdx = jt * SLICES;
+                                int jIdx0 = std::clamp(static_cast<int>(jfIdx), 0, SLICES - 1);
+                                float jFrac = jfIdx - jIdx0;
+                                float jCx = centerX[jIdx0] + (centerX[jIdx0 + 1] - centerX[jIdx0]) * jFrac;
+                                float jHalfW = 26.0f + jt * 434.0f;
+                                float jY = sliceY[jIdx0] + (sliceY[jIdx0 + 1] - sliceY[jIdx0]) * jFrac;
+                                float stripH = 10.0f + jt * 32.0f;
+                                bool pulse = (static_cast<int>(GetTime() * 8.0) % 2 == 0);
+                                Color stripCol = pulse ? Color{34, 197, 94, 215} : Color{250, 204, 21, 200};
+                                DrawRectangleRec({jCx - jHalfW * 0.95f, jY - stripH * 0.5f,
+                                                  jHalfW * 1.90f, stripH}, stripCol);
+                                if (jt > 0.25f) {
+                                    DrawUiTextCentered("SKOK [SPACE]",
+                                                       {jCx - jHalfW * 0.8f, jY - stripH * 0.5f, jHalfW * 1.6f, stripH},
+                                                       std::clamp(10.0f + jt * 14.0f, 10.0f, 22.0f), UI_BG_DARK, true);
+                                }
+                            }
+                        }
+
+                        // Výstražný kříž a pohyblivé červenobílé závory po obou stranách silnice.
                         float postH = 26.0f + t * 110.0f;
                         float postW = 3.0f + t * 6.0f;
                         float lx = cx - halfW - 14.0f - postW;
@@ -1033,19 +1562,88 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         DrawRectangleRec({lx, y - postH, postW, postH}, {226, 232, 240, 255});
                         DrawRectangleRec({rx, y - postH, postW, postH}, {226, 232, 240, 255});
 
-                        float armLen = 24.0f + t * 110.0f;
-                        DrawLineEx({lx + postW * 0.5f, y - postH * 0.45f},
-                                   {lx + armLen * 0.45f, y - postH * 1.15f}, 2.5f + t * 4.0f, UI_ACCENT);
-                        DrawLineEx({rx + postW * 0.5f, y - postH * 0.45f},
-                                   {rx - armLen * 0.45f, y - postH * 1.15f}, 2.5f + t * 4.0f, UI_ACCENT);
+                        // Úhel ramene závory: 0 = sklopená vodorovně přes silnici, ~72° = zvednutá nahoru.
+                        float armLen = halfW * 0.98f;
+                        float armAngle = (1.0f - cs.gateClose) * 1.24f;
+                        float pivotY = y - postH * 0.45f;
+                        float dxArm = std::cos(armAngle) * armLen;
+                        float dyArm = std::sin(armAngle) * armLen;
+                        float armThick = 3.0f + t * 5.0f;
+                        DrawLineEx({lx + postW * 0.5f, pivotY},
+                                   {lx + postW * 0.5f + dxArm, pivotY - dyArm}, armThick, UI_ACCENT);
+                        DrawLineEx({lx + postW * 0.5f + dxArm * 0.35f, pivotY - dyArm * 0.35f},
+                                   {lx + postW * 0.5f + dxArm * 0.65f, pivotY - dyArm * 0.65f}, armThick, WHITE);
+                        DrawLineEx({rx + postW * 0.5f, pivotY},
+                                   {rx + postW * 0.5f - dxArm, pivotY - dyArm}, armThick, UI_ACCENT);
+                        DrawLineEx({rx + postW * 0.5f - dxArm * 0.35f, pivotY - dyArm * 0.35f},
+                                   {rx + postW * 0.5f - dxArm * 0.65f, pivotY - dyArm * 0.65f}, armThick, WHITE);
 
-                        float cs = 6.0f + t * 18.0f;
-                        bool blink = (static_cast<int>(GetTime() * 3.0) % 2 == 0);
+                        // Projíždějící vlak (lokomotiva + 3 osvětlené vagony) zleva doprava.
+                        if (cs.trainActive) {
+                            float carH = 26.0f + t * 140.0f;
+                            float carW = 48.0f + t * 230.0f;
+                            float gapW = 4.0f + t * 14.0f;
+                            float totalTrainW = 4.0f * carW + 3.0f * gapW;
+                            float spanLeft = -totalTrainW - 120.0f;
+                            float spanRight = static_cast<float>(VIRT_W) + 120.0f;
+                            float leadX = spanLeft + cs.trainProgress * (spanRight - spanLeft);
+                            float wheelR = 3.0f + t * 11.0f;
+                            float baseY = y - 2.0f * t;
+
+                            for (int c = 0; c < 4; ++c) {
+                                // c = 0 je čelní lokomotiva (vpravo), c = 1..3 jsou vagony za ní.
+                                float vx = leadX + (3 - c) * (carW + gapW);
+                                if (vx + carW < -40.0f || vx > VIRT_W + 40.0f) continue;
+                                float vy = baseY - carH;
+
+                                bool isLoco = (c == 0);
+                                Color bodyCol = isLoco ? Color{185, 28, 28, 255} : Color{30, 64, 175, 255};
+                                Color stripeCol = isLoco ? Color{250, 204, 21, 255} : Color{226, 232, 240, 240};
+                                DrawRectangleRec({vx, vy, carW, carH}, bodyCol);
+                                DrawRectangleRec({vx, vy + carH * 0.62f, carW, carH * 0.12f}, stripeCol);
+                                DrawRectangleRec({vx, vy - carH * 0.08f, carW, carH * 0.10f}, {51, 65, 85, 255});
+
+                                // Okna / čelní sklo a světlomet lokomotivy.
+                                if (isLoco) {
+                                    DrawRectangleRec({vx + carW * 0.68f, vy + carH * 0.18f, carW * 0.26f, carH * 0.30f},
+                                                     {186, 230, 253, 240});
+                                    DrawCircleV({vx + carW * 0.98f, vy + carH * 0.72f}, 4.0f + t * 10.0f,
+                                                {254, 249, 195, 255});
+                                } else {
+                                    int winCount = 4;
+                                    float winPad = carW * 0.06f;
+                                    float winW = (carW - winPad * (winCount + 1)) / winCount;
+                                    for (int w = 0; w < winCount; ++w) {
+                                        float wx = vx + winPad + w * (winW + winPad);
+                                        DrawRectangleRec({wx, vy + carH * 0.20f, winW, carH * 0.32f},
+                                                         {254, 240, 138, 235});
+                                    }
+                                }
+
+                                // Kola podvozku.
+                                DrawCircleV({vx + carW * 0.20f, baseY}, wheelR, {30, 41, 59, 255});
+                                DrawCircleV({vx + carW * 0.80f, baseY}, wheelR, {30, 41, 59, 255});
+                                // Spojnice mezi vagony.
+                                if (c > 0) {
+                                    DrawRectangleRec({vx + carW, baseY - carH * 0.25f, gapW + 1.0f, carH * 0.14f},
+                                                     {51, 65, 85, 255});
+                                }
+                            }
+                        }
+
+                        float csCross = 6.0f + t * 18.0f;
+                        double blinkRate = cs.warning ? 6.5 : 2.5;
+                        bool blink = (static_cast<int>(GetTime() * blinkRate) % 2 == 0);
                         for (float sx : {lx + postW * 0.5f, rx + postW * 0.5f}) {
                             float sy = y - postH * 0.85f;
-                            DrawLineEx({sx - cs, sy - cs * 0.6f}, {sx + cs, sy + cs * 0.6f}, 2.0f + t * 3.0f, UI_ACCENT);
-                            DrawLineEx({sx - cs, sy + cs * 0.6f}, {sx + cs, sy - cs * 0.6f}, 2.0f + t * 3.0f, UI_ACCENT);
-                            DrawCircleV({sx, sy - cs * 0.9f}, 2.5f + t * 4.5f, blink ? WHITE : Color{180, 190, 200, 140});
+                            DrawLineEx({sx - csCross, sy - csCross * 0.6f}, {sx + csCross, sy + csCross * 0.6f},
+                                       2.0f + t * 3.0f, UI_ACCENT);
+                            DrawLineEx({sx - csCross, sy + csCross * 0.6f}, {sx + csCross, sy - csCross * 0.6f},
+                                       2.0f + t * 3.0f, UI_ACCENT);
+                            Color lightCol = cs.warning
+                                ? (blink ? Color{239, 68, 68, 255} : Color{127, 29, 29, 180})
+                                : (blink ? WHITE : Color{180, 190, 200, 140});
+                            DrawCircleV({sx, sy - csCross * 0.9f}, 2.5f + t * 4.5f, lightCol);
                         }
                     }
                 }
@@ -1167,17 +1765,66 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                      {beamBaseX - 78.0f, beamTopY + 35.0f}, {255, 250, 210, 42});
     }
 
-    DrawEllipse(640 + static_cast<int>(bikeDrawPm * 2.0f), 644, race.wheelie ? 44 : 68, 16, {0, 0, 0, 95});
+    // Poloprůhledný duch (Ghost) nejlepšího kola před hráčem na trati.
+    if (track && !race.bestLapGhost.empty() && !race.raceFinished) {
+        float totalLen = track->TotalLengthKm();
+        if (totalLen > 0.0f) {
+            float lapSec = static_cast<float>(std::max(0.0, GetTime() - race.lapStartTime));
+            GhostSample gs{};
+            if (EvalGhostAt(race.bestLapGhost, lapSec, gs)) {
+                float posInLap = std::fmod(race.km, totalLen);
+                if (posInLap < 0.0f) posInLap += totalLen;
+                float deltaKm = gs.posKm - posInLap;
+                if (deltaKm < -totalLen * 0.5f) deltaKm += totalLen;
+                if (deltaKm >  totalLen * 0.5f) deltaKm -= totalLen;
+                if (deltaKm >= 0.002f && deltaKm <= kFeatureDrawDistKm) {
+                    float t = tBike * (1.0f - std::sqrt(deltaKm / kFeatureDrawDistKm));
+                    t = std::clamp(t, 0.05f, 0.99f);
+                    float fIdx = t * SLICES;
+                    int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
+                    float frac = fIdx - idx0;
+                    float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
+                    float y = sliceY[idx0] + (sliceY[idx0 + 1] - sliceY[idx0]) * frac;
+                    float scale = (0.35f + t * 1.65f);
+                    Texture2D gTex = gs.wheelie
+                        ? race.sprites.wheelie[std::clamp(gs.poloha - 2, 0, 2)]
+                        : race.sprites.lean[std::clamp(gs.poloha, 0, 6)];
+                    if (gTex.id) {
+                        float gw = gTex.width * scale;
+                        float gh = gTex.height * scale;
+                        float gx = cx + gs.pm * (0.4f + 1.6f * t) - gw * 0.5f;
+                        float gy = y - gh * 0.92f;
+                        Rectangle src = {0, 0, static_cast<float>(gTex.width), static_cast<float>(gTex.height)};
+                        DrawTexturePro(gTex, src, {gx, gy, gw, gh}, {0, 0}, 0.0f, {125, 211, 252, 130});
+                        DrawUiText("GHOST", gx + gw * 0.5f - 22.0f, gy - 18.0f, 14, {125, 211, 252, 195}, true);
+                    }
+                }
+            }
+        }
+    }
+
+    // Stín zůstává na zemi a při skoku se zmenšuje a bledne.
+    float drawJumpY = std::min(race.jumpHeight, 210.0f);
+    float jumpNorm = std::clamp(drawJumpY / 190.0f, 0.0f, 1.0f);
+    float shadowScale = 1.0f - jumpNorm * 0.45f;
+    unsigned char shadowAlpha = static_cast<unsigned char>(95.0f * (1.0f - jumpNorm * 0.55f));
+    DrawEllipse(640 + static_cast<int>(bikeDrawPm * 2.0f), 644,
+                static_cast<float>((race.wheelie || race.isJumping) ? 44 : 68) * shadowScale,
+                16.0f * shadowScale, {0, 0, 0, shadowAlpha});
 
     auto drawMotoScaled = [&](Texture2D tex, int offX, int offY, int vx, int vy) {
         if (!tex.id) return;
         Rectangle src = {0, 0, static_cast<float>(tex.width), static_cast<float>(tex.height)};
-        Rectangle dst = {(offX + bikeDrawPm) * 2.0f + vx, offY * 2.0f + vy, tex.width * 2.0f, tex.height * 2.0f};
+        Rectangle dst = {(offX + bikeDrawPm) * 2.0f + vx, offY * 2.0f + vy - drawJumpY,
+                         tex.width * 2.0f, tex.height * 2.0f};
         DrawTexturePro(tex, src, dst, {0, 0}, 0.0f, WHITE);
     };
 
     if (race.rychlost <= 0.5f) {
         drawMotoScaled(race.sprites.stopTex, race.sprites.stopOffX, race.sprites.stopOffY, 0, 0);
+    } else if (race.isJumping) {
+        drawMotoScaled(race.sprites.wheelie[std::clamp(poloha - 2, 0, 2)],
+                       race.sprites.wheelOffX, race.sprites.wheelOffY + 10, 0, 0);
     } else if (race.wheelie) {
         drawMotoScaled(race.sprites.wheelie[poloha - 2], race.sprites.wheelOffX, race.sprites.wheelOffY + 14, vibX, vibY);
     } else {
@@ -1194,6 +1841,37 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
     rlPopMatrix();
 
     DrawRaceHud(race, moto, track, mouseHD, soundMuted);
+
+    // Výsledková obrazovka po dokončení Časovky na 3 kola.
+    if (race.raceFinished) {
+        DrawRectangle(0, 0, VIRT_W, VIRT_H, {10, 14, 22, 190});
+        Rectangle card = {350, 190, 580, 440};
+        DrawRectangleRounded(card, 0.08f, 10, {22, 28, 38, 250});
+        DrawRectangleRoundedLinesEx(card, 0.08f, 10, 2.5f, race.newTotalRecord ? Color{34, 197, 94, 255} : UI_ACCENT_2);
+        DrawUiTextCentered("ČASOVKA DOKONČENA!", {card.x, card.y + 28, card.width, 46}, 38, UI_TEXT_MAIN, true);
+        if (race.newTotalRecord) {
+            DrawRectangleRounded({card.x + 140, card.y + 84, 300, 34}, 0.4f, 6, {34, 197, 94, 235});
+            DrawUiTextCentered("NOVÝ REKORD 3 KOL!", {card.x + 140, card.y + 84, 300, 34}, 19, UI_BG_DARK, true);
+        }
+        DrawUiTextCentered(TextFormat("Celkový čas (%d kola):  %s", race.targetLaps, FormatLapTime(race.totalFinishTime)),
+                           {card.x, card.y + 140, card.width, 36}, 26, UI_ACCENT_2, true);
+        DrawUiTextCentered(TextFormat("Rekord časovky:  %s", FormatLapTime(race.savedBestTotal)),
+                           {card.x, card.y + 182, card.width, 30}, 20, UI_TEXT_MUTED);
+        DrawUiTextCentered(TextFormat("Nejlepší kolo:  %s", FormatLapTime(race.bestLapTime)),
+                           {card.x, card.y + 220, card.width, 32}, 22, Color{74, 222, 128, 255}, true);
+        int avgKmh = 0;
+        if (track && track->TotalLengthKm() > 0.0f && race.totalFinishTime > 0.0) {
+            avgKmh = static_cast<int>(std::round((track->TotalLengthKm() * race.targetLaps) / (race.totalFinishTime / 3600.0)));
+        }
+        DrawUiTextCentered(TextFormat("Max: %d km/h  |  Průměr: %d km/h",
+                                      static_cast<int>(std::round(race.maxSpeedKmh)), avgKmh),
+                           {card.x, card.y + 258, card.width, 30}, 21, UI_TEXT_MAIN);
+        DrawLineEx({card.x + 48, card.y + 306}, {card.x + card.width - 48, card.y + 306}, 1.5f, {51, 65, 85, 255});
+        DrawUiTextCentered("R  –  Jet časovku znovu (s Ghostem)", {card.x, card.y + 324, card.width, 30}, 21, UI_TEXT_MAIN, true);
+        DrawUiTextCentered("ENTER / SPACE  –  Pokračovat volnou jízdou", {card.x, card.y + 358, card.width, 30}, 20, UI_ACCENT_2);
+        DrawUiTextCentered("ESC  –  Zpět do detailu motocyklu", {card.x, card.y + 392, card.width, 30}, 20, UI_TEXT_MUTED);
+        return;
+    }
 
     // Překryvné okno pauzy (klávesa P).
     if (race.paused) {

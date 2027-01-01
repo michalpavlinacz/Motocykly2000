@@ -81,6 +81,7 @@ struct AppContext {
 
     // Jízda (RACE)
     RaceState race;
+    bool timeAttackMode = false;
     bool soundMuted = false;
     bool showHelpModal = false;
     bool showParamsModal = false;

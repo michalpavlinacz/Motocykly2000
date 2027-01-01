@@ -25,14 +25,16 @@ Hra začíná úvodní prezentací, pokračuje katalogem a detailem motocyklu a 
 
 ## Ovládání
 
-- **Levé tlačítko myši (LMB):** plyn
-- **Pravé tlačítko myši (RMB):** brzda
-- **W / Šipka nahoru:** zařazení vyššího rychlostního stupně
-  - alternativně: podržte LMB a klepněte RMB
-- **S / Šipka dolů:** podřazení
-  - alternativně: podržte RMB a klepněte LMB
-- **Myš vlevo / vpravo:** řízení a naklánění v zatáčkách
-- **MEZERNÍK:** pokus o jízdu po zadním kole (wheelie) na 1. nebo 2. stupni při přidávání plynu
+- **Levé tlačítko myši (LMB) / Šipka nahoru:** plyn
+- **Pravé tlačítko myši (RMB) / Šipka dolů:** brzda
+- **W:** zařazení vyššího rychlostního stupně (alternativně podržte LMB a klepněte RMB)
+- **S:** podřazení (alternativně podržte RMB a klepněte LMB)
+- **A:** přepnutí automatického / manuálního řazení (výchozí je automat)
+- **Myš vlevo / vpravo nebo Šipky vlevo / vpravo:** řízení a naklánění v zatáčkách (automaticky se přepíná podle posledního vstupu)
+- **MEZERNÍK:** pokus o jízdu po zadním kole (wheelie) na 1. nebo 2. stupni při plynu; v blízkosti železničního přejezdu slouží jako **skok přes koleje a jedoucí vlak**
+- **J:** skok kdykoli na trati (při rychlosti ≥ 30 km/h)
+- **P:** pauza během jízdy
+- **R:** restart jízdy (po zničení motoru, v pauze nebo po dokončení Časovky)
 - **F1 / H:** podrobná nápověda v menu
 - **M:** vypnutí nebo zapnutí zvuku
 - **ESC:** návrat z jízdy či detailu; v hlavním menu ukončení hry
@@ -76,7 +78,12 @@ Trať je složena z úseků s délkou, proměnlivým zakřivením (zatáčka se 
   - **Chopper (`1`):** nižší limit rychlosti v ostrých zatáčkách kvůli menšímu náklonu, střední ztráta mimo vozovku.
   - **Cross (`3`):** o něco nižší limit na asfaltu, ale minimální zpomalení a vibrace při vyjetí mimo vozovku (lze projíždět i přes krajnici).
 
-Ukazatel vzdálenosti, číslo kola a jeho postup vycházejí z délky zvoleného profilu. Hra má pouze sledování trasy; neobsahuje soupeře, cílový čas ani klasické pořadí závodníků.
+Ukazatel vzdálenosti, číslo kola, jeho postup i výpočet průměrné rychlosti vycházejí z délky zvoleného profilu.
+
+- **Režimy jízdy:** v detailu motocyklu (`SUBMENU`) lze přepínat mezi **Volnou jízdou** a **Časovkou na 3 kola** s výsledkovou obrazovkou (celkový čas, nejlepší kolo, max. a průměrná rychlost).
+- **Trvalé rekordy a Ghost:** hra ukládá nejlepší časy podle dvojice `trať|model` (na desktopu do `records.txt`, na webu do `localStorage`). V `SUBMENU` je vidět rekord tratě, držitel, průměrná rychlost i ztráta vybraného modelu. Po zajetí kola se pro danou trať a model zobrazuje poloprůhledný **Ghost** nejlepšího kola včetně živého časového rozdílu (delta) v HUD.
+- **Aktivní železniční přejezd a tunely:** na trati *Rovinka* se střídají tunely (s tlumením a ozvěnou motoru i světelným kuželem) a přejezdy přes celou šířku obrazovky se spouštěnými závorami, cinkáním, houkačkou a projíždějícím vlakem, který lze v širokém okně přeskočit klávesou `SPACE`.
+- **Zvuk a fyzika:** model zohledňuje aerodynamický odpor, odlišné křivky výkonu a setrvačnost podle kategorie, brzdění podle povrchu/náklonu, náporové chlazení motoru za jízdy a procedurální zvuky prostředí (vítr, tráva, přejezd kolejí, tunel, vlak).
 
 ## Katalog, zvuk a grafika
 
@@ -95,8 +102,8 @@ Ukazatel vzdálenosti, číslo kola a jeho postup vycházejí z délky zvolenéh
 ### Omezení a chování webové verze
 
 - **Zvuk (WebAudio):** prohlížeče blokují přehrávání zvuku až do první interakce uživatele — úvodní znělka při načtení bez kliknutí nebo stisku klávesy proto nemusí hrát hned od začátku, po prvním kliknutí/klávese již zvuk funguje normálně.
-- **Ovládání:** hra vyžaduje myš (levé a pravé tlačítko + pohyb pro náklon) a klávesnici (`W`/`S`, šipky, `MEZERNÍK`), je tedy určena především pro počítačové prohlížeče.
-- **Katalog:** ve webové verzi je katalog pouze ke čtení (`WEB EDICE // READ-ONLY`), konzolová správa motocyklů je dostupná jen ve Windows sestavení.
+- **Ovládání:** hra podporuje jak myš, tak kompletní ovládání klávesnicí (šipky, `W`/`S`, `A`, `P`, `SPACE`/`J`, `R`), je tedy určena především pro počítačové prohlížeče.
+- **Katalog a rekordy:** ve webové verzi je katalog pouze ke čtení (`WEB EDICE // JEN PRO ČTENÍ`), ale rekordy kol a Časovky se ukládají trvale do `localStorage` prohlížeče.
 
 ## Spuštění
 
@@ -151,7 +158,7 @@ a otevřete `http://localhost:8000` (WebAssembly nelze otevírat přímo přes `
 
 ### Linux (lokální webová verze)
 
-Hra na Linuxu běží v prohlížeči jako WebAssembly. Potřebujete `git`, `make`, Python 3 a Emscripten SDK. Následující příkazy nainstalují Emscripten SDK do `~/emsdk` a Raylib 6.2 do `/tmp/raylib`:
+Hra na Linuxu běží v prohlížeči jako WebAssembly. Potřebujete `git`, `make`, Python 3 a Emscripten SDK. Následující příkazy nainstalují Emscripten SDK do `~/emsdk` a Raylib 6.2 do `~/.cache/raylib`:
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git ~/emsdk
@@ -160,8 +167,9 @@ cd ~/emsdk
 ./emsdk activate latest
 source ./emsdk_env.sh
 
-git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git /tmp/raylib
-make -C /tmp/raylib/src PLATFORM=PLATFORM_WEB -j"$(nproc)"
+mkdir -p ~/.cache
+git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git ~/.cache/raylib
+make -C ~/.cache/raylib/src PLATFORM=PLATFORM_WEB -j"$(nproc)"
 ```
 
 Poté z kořenového adresáře projektu, stále ve stejném terminálu s aktivním Emscriptenem, sestavte hru:
@@ -173,15 +181,15 @@ em++ src/*.cpp \
   -o dist/web/index.html \
   -std=c++17 -O2 \
   -DPLATFORM_WEB \
-  -I/tmp/raylib/src \
-  /tmp/raylib/src/libraylib.web.a \
+  -I"$HOME/.cache/raylib/src" \
+  "$HOME/.cache/raylib/src/libraylib.web.a" \
   -s USE_GLFW=3 \
   -s ALLOW_MEMORY_GROWTH=1 \
   --preload-file data@data \
   --shell-file web/shell.html
 ```
 
-Nahraďte `/cesta/k/Motocykly2000` skutečnou cestou ke klonu projektu. Pokud už adresáře `~/emsdk` nebo `/tmp/raylib` existují, klonování přeskočte. Při každém otevření nového terminálu znovu aktivujte Emscripten příkazem `source ~/emsdk/emsdk_env.sh`.
+Nahraďte `/cesta/k/Motocykly2000` skutečnou cestou ke klonu projektu. Pokud už adresáře `~/emsdk` nebo `~/.cache/raylib` existují, klonování přeskočte. Při každém otevření nového terminálu znovu aktivujte Emscripten příkazem `source ~/emsdk/emsdk_env.sh`.
 
 Spusťte lokální HTTP server:
 

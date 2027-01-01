@@ -1,4 +1,6 @@
 #pragma once
+#include <string>
+#include <unordered_map>
 #include <vector>
 #include "audio.hpp"
 #include "moto.hpp"
@@ -8,6 +10,15 @@
 struct SmokeParticle {
     float x, y, vx, vy, radius, life, maxLife;
     Color col;
+};
+
+// Vzorek pozice pro vykreslení ducha (Ghost) nejlepšího kola.
+struct GhostSample {
+    float time = 0.0f;    // Čas od začátku kola [s]
+    float posKm = 0.0f;   // Pozice v rámci kola [km]
+    float pm = 0.0f;      // Příčná odchylka od středu silnice
+    int poloha = 3;       // Index spritu náklonu [0..6]
+    bool wheelie = false; // Jízda po zadním kole
 };
 
 // Kompletní stav probíhající jízdy na trati.
@@ -43,6 +54,27 @@ struct RaceState {
     float brakeSmokeTimer    = 0.0f; // Čítač kouře při tvrdém brzdění
     float overRevTimer       = 0.0f; // Prokluz zadního kola při podřazení do přetočení
     bool engineDestroyed     = false;
+    bool onCrossing          = false; // Detekce nájezdu na železniční přejezd (pro zvuk drncání)
+    float trainHitCooldown   = 0.0f;  // Ochrana proti opakované srážce s vlakem v jednom snímku
+    bool isJumping           = false; // Skok přes koleje a jedoucí vlak
+    float jumpHeight         = 0.0f;  // Výška skoku nad vozovkou [px]
+    float jumpVel            = 0.0f;  // Svislá rychlost skoku [px/s]
+    bool jumpedOverTrain     = false; // Zda hráč v tomto skoku úspěšně přeskočil vlak
+    float jumpBannerTimer    = 0.0f;  // Časovač oslavného banneru "SKOK PŘES VLAK!"
+
+    // Režim Časovka na 3 kola, trvalé rekordy a Ghost nejlepšího kola
+    bool timeAttackMode      = false;
+    int targetLaps           = 3;
+    bool raceFinished        = false;
+    double totalFinishTime   = 0.0;
+    double savedBestLap      = 0.0;
+    double savedBestTotal    = 0.0;
+    bool newTotalRecord      = false;
+    std::vector<GhostSample> currentLapGhost;
+    std::vector<GhostSample> bestLapGhost;
+    std::unordered_map<std::string, std::vector<GhostSample>> ghostByKey;
+    std::string activeRecordKey;
+    float ghostSampleTimer   = 0.0f;
 
     bool paused      = false; // Herní pauza (klávesa P)
     bool autoShift   = true;  // Režim automatického řazení (výchozí zapnuto, klávesa A)
@@ -53,8 +85,18 @@ struct RaceState {
     float cameraRoll = 0.0f;  // Jemné naklopení kamery v ostrých zatáčkách [stupně]
 };
 
-// Inicializuje stav jízdy, načte VGA paletu a sprity pro zvolenou kategorii motocyklu.
-void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio);
+// Přehled rekordů pro vybranou trať a aktuální motocykl (pro zobrazení v SUBMENU).
+struct TrackRecordSummary {
+    double modelBestLap = 0.0;
+    double trackBestLap = 0.0;
+    std::string trackBestModel;
+};
+
+TrackRecordSummary GetTrackRecordSummary(const TrackInfo* track, const MotoData& moto);
+
+// Inicializuje stav jízdy, načte VGA paletu, sprity, uložené rekordy a volitelný režim Časovky.
+void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
+              const TrackInfo* track = nullptr, bool timeAttack = false);
 
 // Aktualizuje fyziku, řízení, wheelie, přehřátí motoru, pozici na trati a zvuk.
 // Vrací true, pokud hráč stiskl ESC a chce se vrátit do detailu motocyklu.
