@@ -13,7 +13,7 @@ Tento soubor shrnuje architekturu, strukturu a způsoby sestavení projektu **Mo
 ## Struktura repozitáře
 - `src/main.cpp` – vstupní bod aplikace (`main`) a hlavní smyčka (desktop i Emscripten).
 - `src/screens.hpp` / `src/screens.cpp` – stavový automat (`AppState`), centrální `AppContext` a obrazovky `DEMO`, `MENU`, `SUBMENU` a `SCREENSAVER`.
-- `src/race.hpp` / `src/race.cpp` – `RaceState`, jízdní model (otáčky, převody, wheelie, přehřátí motoru, zatáčky), pseudo-3D vykreslování silnice a HUD.
+- `src/race.hpp` / `src/race.cpp` – `RaceState`, jízdní model (otáčky, převody, wheelie, přehřátí motoru, zatáčky), pseudo-3D vykreslování silnice a HUD včetně modelového a traťového Ghostu.
 - `src/moto.hpp` / `src/moto.cpp` – `MotoData`, výpočet převodových konstant `konst`, `TrackInfo` / `DiscoverTracks`, `CategorySprites` a konzolová správa katalogu (`SpravaMotocykluKonzole`).
 - `src/ui.hpp` / `src/ui.cpp` – barvy (`UI_*`), fonty (`Barlow-Medium.ttf` / `Barlow-Bold.ttf`), tlačítka v `1280×960`, `DrawTrackVectorPreview` a `DrawModernTachometer`.
 - `src/audio.hpp` / `src/audio.cpp` – `EngineAudio` (procedurální syntéza zvuku motoru, úvodní znělky, pípání a poruchy).
@@ -52,6 +52,7 @@ Aplikace (`AppContext`) přepíná mezi 5 hlavními stavy:
 - **Kategorie motocyklů (`CategorySprites`):** podle `typ_m` načítá odlišné sady spritů (`1` = chopper, `2` = silniční, `3` = cross) včetně náklonů, stání a wheelie.
 - **Fyzika a převody (`MotoData`):** ze souboru `.dat` načítá primární/sekundární převod, převodové stupně, rozměr pneumatiky/ráfku a otáčky (`c_ot`, `max_ot`). Z obvodu kola a převodů počítá převodové konstanty `konst[n]`, takže platí `rychlost = otacky * konst[stupen]`.
 - **Zvuk (`EngineAudio`):** procedurální syntéza přes `AudioStream` (44100 Hz, 16bit mono) bez externích WAV/MP3 souborů – generuje zvuk motoru podle RPM a plynu, pípání v menu i efekt poruchy/přehřátí motoru.
+- **Ghost rekordy:** nejlepší záznam kola každého modelu se ukládá do `ghosts.txt` na desktopu nebo do `localStorage` na webu. Při startu závodu se najde model s nejlepším časem tratě a vykreslí se jeho duch výraznějším zvýrazněním; uložené `typ_m` vybere správnou sadu spritů (chopper, silniční nebo cross/enduro).
 
 ### 4. Rozdíly mezi Windows a Web verzí (`#ifdef __EMSCRIPTEN__`)
 - Na webu běží smyčka přes `emscripten_set_main_loop_arg`, velikost okna se bere z `window.innerWidth` / `window.innerHeight` a velikost audio bufferu je zvětšená (`2048` oproti `1024`).

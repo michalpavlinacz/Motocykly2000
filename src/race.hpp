@@ -62,7 +62,7 @@ struct RaceState {
     bool jumpedOverTrain     = false; // Zda hráč v tomto skoku úspěšně přeskočil vlak
     float jumpBannerTimer    = 0.0f;  // Časovač oslavného banneru "SKOK PŘES VLAK!"
 
-    // Režim Časovka na 3 kola, trvalé rekordy a Ghost nejlepšího kola
+    // Režim Časovka na 3 kola, trvalé rekordy a Ghost nejlepšího kola modelu i tratě
     bool timeAttackMode      = false;
     int targetLaps           = 3;
     bool raceFinished        = false;
@@ -72,8 +72,13 @@ struct RaceState {
     bool newTotalRecord      = false;
     std::vector<GhostSample> currentLapGhost;
     std::vector<GhostSample> bestLapGhost;
+    std::vector<GhostSample> globalBestLapGhost;
     std::unordered_map<std::string, std::vector<GhostSample>> ghostByKey;
     std::string activeRecordKey;
+    std::string globalBestGhostKey;
+    std::string globalBestGhostModel;
+    int globalBestGhostType = 0;
+    CategorySprites globalBestGhostSprites;
     float ghostSampleTimer   = 0.0f;
 
     bool paused      = false; // Herní pauza (klávesa P)
@@ -94,7 +99,7 @@ struct TrackRecordSummary {
 
 TrackRecordSummary GetTrackRecordSummary(const TrackInfo* track, const MotoData& moto);
 
-// Inicializuje stav jízdy, načte VGA paletu, sprity, uložené rekordy a volitelný režim Časovky.
+// Inicializuje stav jízdy, načte sprity a uložené Ghosty/rekordy a nastaví režim Časovky.
 void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
               const TrackInfo* track = nullptr, bool timeAttack = false);
 
