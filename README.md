@@ -158,7 +158,7 @@ a otevřete `http://localhost:8000` (WebAssembly nelze otevírat přímo přes `
 
 ### Linux (lokální webová verze)
 
-Hra na Linuxu běží v prohlížeči jako WebAssembly. Potřebujete `git`, `make`, Python 3 a Emscripten SDK. Následující příkazy nainstalují Emscripten SDK do `~/emsdk` a Raylib 6.2 do `/tmp/raylib`:
+Hra na Linuxu běží v prohlížeči jako WebAssembly. Potřebujete `git`, `make`, Python 3 a Emscripten SDK. Následující příkazy nainstalují Emscripten SDK do `~/emsdk` a Raylib 6.2 do `~/.cache/raylib`:
 
 ```sh
 git clone https://github.com/emscripten-core/emsdk.git ~/emsdk
@@ -167,8 +167,9 @@ cd ~/emsdk
 ./emsdk activate latest
 source ./emsdk_env.sh
 
-git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git /tmp/raylib
-make -C /tmp/raylib/src PLATFORM=PLATFORM_WEB -j"$(nproc)"
+mkdir -p ~/.cache
+git clone --depth 1 --branch 6.2 https://github.com/raysan5/raylib.git ~/.cache/raylib
+make -C ~/.cache/raylib/src PLATFORM=PLATFORM_WEB -j"$(nproc)"
 ```
 
 Poté z kořenového adresáře projektu, stále ve stejném terminálu s aktivním Emscriptenem, sestavte hru:
@@ -180,15 +181,15 @@ em++ src/*.cpp \
   -o dist/web/index.html \
   -std=c++17 -O2 \
   -DPLATFORM_WEB \
-  -I/tmp/raylib/src \
-  /tmp/raylib/src/libraylib.web.a \
+  -I"$HOME/.cache/raylib/src" \
+  "$HOME/.cache/raylib/src/libraylib.web.a" \
   -s USE_GLFW=3 \
   -s ALLOW_MEMORY_GROWTH=1 \
   --preload-file data@data \
   --shell-file web/shell.html
 ```
 
-Nahraďte `/cesta/k/Motocykly2000` skutečnou cestou ke klonu projektu. Pokud už adresáře `~/emsdk` nebo `/tmp/raylib` existují, klonování přeskočte. Při každém otevření nového terminálu znovu aktivujte Emscripten příkazem `source ~/emsdk/emsdk_env.sh`.
+Nahraďte `/cesta/k/Motocykly2000` skutečnou cestou ke klonu projektu. Pokud už adresáře `~/emsdk` nebo `~/.cache/raylib` existují, klonování přeskočte. Při každém otevření nového terminálu znovu aktivujte Emscripten příkazem `source ~/emsdk/emsdk_env.sh`.
 
 Spusťte lokální HTTP server:
 
