@@ -2069,14 +2069,8 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
             float gx = cx + gs.pm * (0.4f + 1.6f * t) - gw * 0.5f;
             float gy = y - gh * 0.92f;
             Rectangle src = {0, 0, static_cast<float>(gTex.width), static_cast<float>(gTex.height)};
-            if (highlighted) {
-                DrawEllipse(static_cast<int>(gx + gw * 0.5f),
-                            static_cast<int>(gy + gh * 0.58f),
-                            gw * 0.72f, gh * 0.58f, {255, 72, 0, 34});
-                DrawEllipse(static_cast<int>(gx + gw * 0.5f),
-                            static_cast<int>(gy + gh * 0.68f),
-                            gw * 0.48f, gh * 0.4f, {255, 154, 0, 42});
-
+            auto drawFlames = [&]() {
+                if (!highlighted) return;
                 const float flicker = static_cast<float>(GetTime());
                 for (int i = 0; i < 5; ++i) {
                     float phase = flicker * 9.0f + i * 1.8f;
@@ -2089,11 +2083,11 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         Vector2 baseA{edgeX, sideY + flameH * 0.48f};
                         Vector2 baseB{edgeX + side * flameW, sideY + flameH * 0.48f};
                         Vector2 tip{edgeX + outward, sideY - flameH * 0.52f};
-                        DrawTriangle(baseA, baseB, tip, {239, 68, 0, 205});
+                        DrawTriangle(baseA, baseB, tip, {239, 68, 0, 225});
                         DrawTriangle({edgeX + side * flameW * 0.18f, sideY + flameH * 0.30f},
                                      {edgeX + side * flameW * 0.74f, sideY + flameH * 0.30f},
                                      {edgeX + outward * 0.68f, sideY - flameH * 0.22f},
-                                     {255, 190, 11, 225});
+                                     {255, 190, 11, 235});
                     }
                 }
                 for (int i = 0; i < 3; ++i) {
@@ -2103,14 +2097,23 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                     DrawTriangle({x - gw * 0.09f, gy + gh * 0.30f},
                                  {x + gw * 0.09f, gy + gh * 0.30f},
                                  {x + gw * 0.035f * std::sin(phase), gy + gh * 0.30f - flameH},
-                                 {255, 112, 0, 185});
+                                 {255, 112, 0, 205});
                     DrawTriangle({x - gw * 0.045f, gy + gh * 0.27f},
                                  {x + gw * 0.045f, gy + gh * 0.27f},
                                  {x + gw * 0.02f * std::sin(phase), gy + gh * 0.27f - flameH * 0.62f},
-                                 {255, 210, 35, 215});
+                                 {255, 210, 35, 235});
                 }
+            };
+            if (highlighted) {
+                DrawEllipse(static_cast<int>(gx + gw * 0.5f),
+                            static_cast<int>(gy + gh * 0.58f),
+                            gw * 0.72f, gh * 0.58f, {255, 72, 0, 34});
+                DrawEllipse(static_cast<int>(gx + gw * 0.5f),
+                            static_cast<int>(gy + gh * 0.68f),
+                            gw * 0.48f, gh * 0.4f, {255, 154, 0, 42});
             }
             DrawTexturePro(gTex, src, {gx, gy, gw, gh}, {0, 0}, 0.0f, tint);
+            drawFlames();
             DrawUiText(label, gx + gw * 0.5f - 30.0f, gy - 18.0f,
                        highlighted ? 16 : 14, labelColor, true);
         }
