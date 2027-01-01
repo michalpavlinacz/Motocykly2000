@@ -20,7 +20,8 @@ constexpr Rectangle kBtnPrevModel    = {904, 316, 152, 36};
 constexpr Rectangle kBtnNextModel    = {1080, 316, 152, 36};
 constexpr Rectangle kBtnPrevTrack    = {904, 584, 152, 36};
 constexpr Rectangle kBtnNextTrack    = {1080, 584, 152, 36};
-constexpr Rectangle kBtnStartRace    = {884, 850, 368, 80};
+constexpr Rectangle kBtnModeToggle   = {884, 834, 368, 38};
+constexpr Rectangle kBtnStartRace    = {884, 880, 368, 56};
 
 void UpdateDemo(AppContext& app) {
     if (app.demoStartTime < 0.0) {
@@ -229,6 +230,12 @@ void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
         return;
     }
 
+    if (IsUiClicked(kBtnModeToggle, mouseHD)) {
+        app.timeAttackMode = !app.timeAttackMode;
+        if (!app.soundMuted) app.audio.Beep(app.timeAttackMode ? 988.0f : 660.0f, 0.045f);
+        return;
+    }
+
     if (IsUiClicked(kBtnStartRace, mouseHD)) {
         if (!app.soundMuted) app.audio.Beep(1175.0f, 0.07f);
         app.EnterRace();
@@ -298,11 +305,11 @@ void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
     DrawUiButton(kBtnNextTrack, "Trať >", mouseHD, UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f);
 
     // Maximální rychlosti na jednotlivé stupně při c_ot
-    DrawRectangleRounded({884, 640, 368, 196}, 0.06f, 8, UI_CARD_BG);
-    DrawUiText("MAX. RYCHLOST", 908, 652, 18, UI_ACCENT_2, true);
+    DrawRectangleRounded({884, 636, 368, 190}, 0.06f, 8, UI_CARD_BG);
+    DrawUiText("MAX. RYCHLOST", 908, 646, 18, UI_ACCENT_2, true);
     for (int n = 1; n <= app.currentMoto.poc_p; ++n) {
         float vmax = app.currentMoto.c_ot * app.currentMoto.konst[n];
-        int barY = 678 + (n - 1) * 25;
+        int barY = 670 + (n - 1) * 24;
         DrawUiText(TextFormat("%d. st.", n), 908, static_cast<float>(barY), 18, UI_TEXT_MAIN);
         DrawUiText(TextFormat("%.0f km/h", vmax), 1140, static_cast<float>(barY), 18, UI_TEXT_MAIN);
         DrawRectangleRounded({985, static_cast<float>(barY) + 5, 140, 8}, 0.5f, 4, UI_BG_DARK);
@@ -310,7 +317,14 @@ void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
         DrawRectangleRounded({985, static_cast<float>(barY) + 5, fillW, 8}, 0.5f, 4, UI_ACCENT);
     }
 
-    DrawUiButton(kBtnStartRace, "VYRAZIT NA TRAŤ", mouseHD, UI_ACCENT, {255, 75, 90, 255}, WHITE, WHITE, 28.0f, 0.2f);
+    DrawUiButton(kBtnModeToggle,
+                 app.timeAttackMode ? "Režim: ČASOVKA (3 kola)" : "Režim: VOLNÁ JÍZDA",
+                 mouseHD,
+                 app.timeAttackMode ? Color{34, 197, 94, 230} : UI_CARD_BG,
+                 UI_ACCENT_2,
+                 app.timeAttackMode ? UI_BG_DARK : UI_TEXT_MAIN,
+                 UI_BG_DARK, 19.0f, 0.25f);
+    DrawUiButton(kBtnStartRace, "VYRAZIT NA TRAŤ", mouseHD, UI_ACCENT, {255, 75, 90, 255}, WHITE, WHITE, 26.0f, 0.2f);
 }
 
 void UpdateScreensaver(AppContext& app, float dt) {
@@ -367,7 +381,10 @@ void AppContext::EnterSubmenu(const std::string& datFile) {
 }
 
 void AppContext::EnterRace() {
-    InitRace(race, currentMoto, audio);
+    const TrackInfo* tr = (!tracks.empty() && selectedTrackIdx >= 0 &&
+                           selectedTrackIdx < static_cast<int>(tracks.size()))
+        ? &tracks[selectedTrackIdx] : nullptr;
+    InitRace(race, currentMoto, audio, tr, timeAttackMode);
     state = AppState::RACE;
 }
 

@@ -5,6 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
 
 namespace {
 
@@ -36,6 +43,106 @@ const char* FormatLapTime(double sec) {
     int secs = (totalTenths / 10) % 60;
     int tenths = totalTenths % 10;
     return TextFormat("%02d:%02d.%d", mins, secs, tenths);
+}
+
+std::string MakeRecordKey(const TrackInfo* track, const MotoData& moto) {
+    std::string tName = track ? track->name : "default";
+    std::string mName = moto.fileStem.empty() ? moto.model : moto.fileStem;
+    for (char& c : tName) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    for (char& c : mName) if (c == '|' || c == '\n' || c == '\r') c = '_';
+    return tName + "|" + mName;
+}
+
+void LoadRaceRecord(const TrackInfo* track, const MotoData& moto,
+                    double& outBestLap, double& outBestTotal) {
+    outBestLap = 0.0;
+    outBestTotal = 0.0;
+    std::string key = MakeRecordKey(track, moto);
+#ifdef __EMSCRIPTEN__
+    char buf[128] = {};
+    int len = EM_ASM_INT({
+        var k = UTF8ToString($0);
+        var raw = localStorage.getItem('motocykly2000_rec_' + k);
+        if (!raw) return 0;
+        var out = stringToUTF8Array(raw, HEAPU8, $1, $2 - 1);
+        HEAPU8[$1 + out] = 0;
+        return out;
+    }, key.c_str(), buf, static_cast<int>(sizeof(buf)));
+    if (len > 0) {
+        std::istringstream iss(buf);
+        char sep = 0;
+        iss >> outBestLap >> sep >> outBestTotal;
+    }
+#else
+    std::ifstream f("records.txt");
+    if (!f.is_open()) return;
+    std::string line;
+    std::string prefix = key + "|";
+    while (std::getline(f, line)) {
+        if (line.rfind(prefix, 0) == 0) {
+            std::istringstream iss(line.substr(prefix.size()));
+            char sep = 0;
+            iss >> outBestLap >> sep >> outBestTotal;
+            break;
+        }
+    }
+#endif
+}
+
+void SaveRaceRecord(const TrackInfo* track, const MotoData& moto,
+                    double bestLap, double bestTotal) {
+    std::string key = MakeRecordKey(track, moto);
+#ifdef __EMSCRIPTEN__
+    std::string val = std::to_string(bestLap) + "," + std::to_string(bestTotal);
+    EM_ASM({
+        var k = UTF8ToString($0);
+        var v = UTF8ToString($1);
+        localStorage.setItem('motocykly2000_rec_' + k, v);
+    }, key.c_str(), val.c_str());
+#else
+    std::vector<std::string> lines;
+    std::string prefix = key + "|";
+    bool updated = false;
+    {
+        std::ifstream f("records.txt");
+        std::string line;
+        while (std::getline(f, line)) {
+            if (line.rfind(prefix, 0) == 0) {
+                lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal));
+                updated = true;
+            } else if (!line.empty()) {
+                lines.push_back(line);
+            }
+        }
+    }
+    if (!updated) {
+        lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal));
+    }
+    std::ofstream out("records.txt", std::ios::trunc);
+    for (const auto& l : lines) out << l << '\n';
+#endif
+}
+
+bool EvalGhostAt(const std::vector<GhostSample>& ghost, float lapSec, GhostSample& out) {
+    if (ghost.size() < 2) return false;
+    if (lapSec <= ghost.front().time) {
+        out = ghost.front();
+        return true;
+    }
+    if (lapSec >= ghost.back().time) return false;
+    auto it = std::lower_bound(ghost.begin(), ghost.end(), lapSec,
+                               [](const GhostSample& s, float t) { return s.time < t; });
+    if (it == ghost.begin() || it == ghost.end()) return false;
+    const GhostSample& a = *(it - 1);
+    const GhostSample& b = *it;
+    float span = std::max(0.001f, b.time - a.time);
+    float f = std::clamp((lapSec - a.time) / span, 0.0f, 1.0f);
+    out.time = lapSec;
+    out.posKm = a.posKm + (b.posKm - a.posKm) * f;
+    out.pm = a.pm + (b.pm - a.pm) * f;
+    out.poloha = (f < 0.5f) ? a.poloha : b.poloha;
+    out.wheelie = (f < 0.5f) ? a.wheelie : b.wheelie;
+    return true;
 }
 
 struct CrossingState {
@@ -206,11 +313,18 @@ void DrawRaceHud(const RaceState& race, const MotoData& moto, const TrackInfo* t
 
     // Levý horní panel s časem kola, rekordem, maximální rychlostí, postupem tratí a sklonem vozovky.
     DrawRectangleRounded({24, 20, 365, 166}, 0.18f, 8, {15, 18, 24, 195});
-    double currentLapSec = std::max(0.0, GetTime() - race.lapStartTime);
-    DrawUiText(TextFormat("KOLO %d: %s", currentLap, FormatLapTime(currentLapSec)), 44, 30, 21, UI_TEXT_MAIN, true);
+    double currentLapSec = race.raceFinished
+        ? race.lastLapTime
+        : std::max(0.0, GetTime() - race.lapStartTime);
+    const char* lapTitle = race.timeAttackMode
+        ? TextFormat("KOLO %d/%d: %s", std::min(currentLap, race.targetLaps), race.targetLaps, FormatLapTime(currentLapSec))
+        : TextFormat("KOLO %d: %s", currentLap, FormatLapTime(currentLapSec));
+    DrawUiText(lapTitle, 44, 30, 21, UI_TEXT_MAIN, true);
+    double dispBest = race.bestLapTime;
+    if (race.savedBestLap > 0.0 && (dispBest <= 0.0 || race.savedBestLap < dispBest)) dispBest = race.savedBestLap;
     DrawUiText(TextFormat("NEJ: %s  |  MAX: %d km/h",
-                          FormatLapTime(race.bestLapTime), static_cast<int>(std::round(race.maxSpeedKmh))),
-               44, 58, 17, (race.bestLapTime > 0.0) ? Color{74, 222, 128, 255} : UI_TEXT_MUTED, true);
+                          FormatLapTime(dispBest), static_cast<int>(std::round(race.maxSpeedKmh))),
+               44, 58, 17, (dispBest > 0.0) ? Color{74, 222, 128, 255} : UI_TEXT_MUTED, true);
     DrawUiText(TextFormat("TRASA: %.2f km (%.0f%%)", race.km, lapProgress * 100.0f), 44, 84, 19, UI_ACCENT_2);
     int slopePct = static_cast<int>(std::round(race.currentSlope * 10.0f));
     const char* slopeLabel = (slopePct > 1)
@@ -444,7 +558,8 @@ void DrawHorizonBackdrop(const RaceState& race, float horizonY) {
 
 } // namespace
 
-void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
+void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
+              const TrackInfo* track, bool timeAttack) {
     LoadVgaPalette("barvy.pal");
     race.sprites.Unload();
     race.sprites.Load(moto.typ_m);
@@ -487,6 +602,24 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio) {
     race.maxSpeedKmh    = 0.0f;
     race.lapBannerTimer = 0.0f;
     race.lapBannerIsBest = false;
+    race.timeAttackMode = timeAttack;
+    race.targetLaps     = 3;
+    race.raceFinished   = false;
+    race.totalFinishTime = 0.0;
+    race.newTotalRecord = false;
+    race.currentLapGhost.clear();
+    race.ghostSampleTimer = 0.0f;
+    race.activeRecordKey = MakeRecordKey(track, moto);
+    auto ghostIt = race.ghostByKey.find(race.activeRecordKey);
+    if (ghostIt != race.ghostByKey.end()) {
+        race.bestLapGhost = ghostIt->second;
+    } else {
+        race.bestLapGhost.clear();
+    }
+    LoadRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+    if (race.savedBestLap > 0.0) {
+        race.bestLapTime = race.savedBestLap;
+    }
 }
 
 bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
@@ -509,9 +642,24 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
         if (race.paused) audio.Update(0.0f, false, false);
     }
 
+    if (race.raceFinished) {
+        if (IsKeyPressed(KEY_R)) {
+            InitRace(race, moto, audio, track, race.timeAttackMode);
+            return false;
+        }
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+            race.raceFinished = false;
+            race.timeAttackMode = false;
+            race.lapStartTime = GetTime();
+            return false;
+        }
+        audio.Update(0.0f, false, false);
+        return false;
+    }
+
     if (race.paused) {
         if (IsKeyPressed(KEY_R)) {
-            InitRace(race, moto, audio);
+            InitRace(race, moto, audio, track, race.timeAttackMode);
             return false;
         }
         // Pozastavíme i běh časomíry kola.
@@ -522,7 +670,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     }
 
     if (race.engineDestroyed && IsKeyPressed(KEY_R)) {
-        InitRace(race, moto, audio);
+        InitRace(race, moto, audio, track, race.timeAttackMode);
         return false;
     }
 
@@ -811,17 +959,57 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     if (track) {
         float totalLen = track->TotalLengthKm();
         if (totalLen > 0.0f) {
+            float posInLap = std::fmod(race.km, totalLen);
+            if (posInLap < 0.0f) posInLap += totalLen;
+
+            // Záznam ducha (Ghost) každých 0.1 s (10 Hz).
+            race.ghostSampleTimer += dt;
+            if (race.ghostSampleTimer >= 0.10f && race.currentLapGhost.size() < 3600) {
+                race.ghostSampleTimer = 0.0f;
+                int polohaNow = std::clamp(static_cast<int>(mx / 92.0f), 0, 6);
+                if (race.rychlost <= 0.5f) polohaNow = 3;
+                if (race.wheelie) polohaNow = std::clamp(polohaNow, 2, 4);
+                GhostSample gs{};
+                gs.time = static_cast<float>(std::max(0.0, GetTime() - race.lapStartTime));
+                gs.posKm = posInLap;
+                gs.pm = race.pm;
+                gs.poloha = polohaNow;
+                gs.wheelie = race.wheelie;
+                race.currentLapGhost.push_back(gs);
+            }
+
             int newLap = static_cast<int>(race.km / totalLen) + 1;
             if (newLap > race.currentLap) {
                 double now = GetTime();
                 double lapTime = now - race.lapStartTime;
                 race.lastLapTime = lapTime;
-                race.lapBannerIsBest = (race.bestLapTime <= 0.0 || lapTime < race.bestLapTime);
-                if (race.lapBannerIsBest) race.bestLapTime = lapTime;
+                bool isBestLap = (race.bestLapTime <= 0.0 || lapTime < race.bestLapTime);
+                race.lapBannerIsBest = isBestLap;
+                if (isBestLap) {
+                    race.bestLapTime = lapTime;
+                    race.savedBestLap = lapTime;
+                    race.bestLapGhost = race.currentLapGhost;
+                    race.ghostByKey[race.activeRecordKey] = race.currentLapGhost;
+                    SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+                }
+                race.currentLapGhost.clear();
+                race.ghostSampleTimer = 0.0f;
                 race.lapStartTime = now;
                 race.currentLap = newLap;
                 race.lapBannerTimer = 3.5f;
-                audio.Beep(race.lapBannerIsBest ? 1046.0f : 784.0f, 0.12f);
+
+                if (race.timeAttackMode && race.currentLap > race.targetLaps) {
+                    race.raceFinished = true;
+                    race.totalFinishTime = now - race.raceStartTime;
+                    race.newTotalRecord = (race.savedBestTotal <= 0.0 || race.totalFinishTime < race.savedBestTotal);
+                    if (race.newTotalRecord) {
+                        race.savedBestTotal = race.totalFinishTime;
+                        SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+                    }
+                    audio.Beep(race.newTotalRecord ? 1318.0f : 988.0f, 0.22f);
+                } else {
+                    audio.Beep(isBestLap ? 1046.0f : 784.0f, 0.12f);
+                }
             }
         }
     }
@@ -1131,11 +1319,10 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                         float railGap = bedH * 0.28f;
                         float railThick = 1.5f + t * 3.5f;
 
-                        // Lože, pražce i kolejnice mají perspektivní šířku podle vozovky.
-                        float trackHalfW = halfW * 1.35f;
-                        float trackLeft = cx - trackHalfW;
-                        float trackRight = cx + trackHalfW;
-                        DrawRectangleRec({trackLeft, y - bedH * 0.5f, trackHalfW * 2.0f, bedH},
+                        // Lože, pražce i kolejnice vedou přes celou šířku obrazovky (silnici i trávu).
+                        float trackLeft = -120.0f;
+                        float trackRight = static_cast<float>(VIRT_W) + 120.0f;
+                        DrawRectangleRec({trackLeft, y - bedH * 0.5f, trackRight - trackLeft, bedH},
                                          {68, 62, 58, 240});
                         float tieStep = 4.0f + t * 26.0f;
                         float tieW = 1.5f + t * 6.0f;
@@ -1360,6 +1547,44 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
                      {beamBaseX - 78.0f, beamTopY + 35.0f}, {255, 250, 210, 42});
     }
 
+    // Poloprůhledný duch (Ghost) nejlepšího kola před hráčem na trati.
+    if (track && !race.bestLapGhost.empty() && !race.raceFinished) {
+        float totalLen = track->TotalLengthKm();
+        if (totalLen > 0.0f) {
+            float lapSec = static_cast<float>(std::max(0.0, GetTime() - race.lapStartTime));
+            GhostSample gs{};
+            if (EvalGhostAt(race.bestLapGhost, lapSec, gs)) {
+                float posInLap = std::fmod(race.km, totalLen);
+                if (posInLap < 0.0f) posInLap += totalLen;
+                float deltaKm = gs.posKm - posInLap;
+                if (deltaKm < -totalLen * 0.5f) deltaKm += totalLen;
+                if (deltaKm >  totalLen * 0.5f) deltaKm -= totalLen;
+                if (deltaKm >= 0.002f && deltaKm <= kFeatureDrawDistKm) {
+                    float t = tBike * (1.0f - std::sqrt(deltaKm / kFeatureDrawDistKm));
+                    t = std::clamp(t, 0.05f, 0.99f);
+                    float fIdx = t * SLICES;
+                    int idx0 = std::clamp(static_cast<int>(fIdx), 0, SLICES - 1);
+                    float frac = fIdx - idx0;
+                    float cx = centerX[idx0] + (centerX[idx0 + 1] - centerX[idx0]) * frac;
+                    float y = sliceY[idx0] + (sliceY[idx0 + 1] - sliceY[idx0]) * frac;
+                    float scale = (0.35f + t * 1.65f);
+                    Texture2D gTex = gs.wheelie
+                        ? race.sprites.wheelie[std::clamp(gs.poloha - 2, 0, 2)]
+                        : race.sprites.lean[std::clamp(gs.poloha, 0, 6)];
+                    if (gTex.id) {
+                        float gw = gTex.width * scale;
+                        float gh = gTex.height * scale;
+                        float gx = cx + gs.pm * (0.4f + 1.6f * t) - gw * 0.5f;
+                        float gy = y - gh * 0.92f;
+                        Rectangle src = {0, 0, static_cast<float>(gTex.width), static_cast<float>(gTex.height)};
+                        DrawTexturePro(gTex, src, {gx, gy, gw, gh}, {0, 0}, 0.0f, {125, 211, 252, 130});
+                        DrawUiText("GHOST", gx + gw * 0.5f - 22.0f, gy - 18.0f, 14, {125, 211, 252, 195}, true);
+                    }
+                }
+            }
+        }
+    }
+
     DrawEllipse(640 + static_cast<int>(bikeDrawPm * 2.0f), 644, race.wheelie ? 44 : 68, 16, {0, 0, 0, 95});
 
     auto drawMotoScaled = [&](Texture2D tex, int offX, int offY, int vx, int vy) {
@@ -1387,6 +1612,32 @@ void DrawRace(const RaceState& race, const MotoData& moto, const TrackInfo* trac
     rlPopMatrix();
 
     DrawRaceHud(race, moto, track, mouseHD, soundMuted);
+
+    // Výsledková obrazovka po dokončení Časovky na 3 kola.
+    if (race.raceFinished) {
+        DrawRectangle(0, 0, VIRT_W, VIRT_H, {10, 14, 22, 190});
+        Rectangle card = {350, 190, 580, 440};
+        DrawRectangleRounded(card, 0.08f, 10, {22, 28, 38, 250});
+        DrawRectangleRoundedLinesEx(card, 0.08f, 10, 2.5f, race.newTotalRecord ? Color{34, 197, 94, 255} : UI_ACCENT_2);
+        DrawUiTextCentered("ČASOVKA DOKONČENA!", {card.x, card.y + 28, card.width, 46}, 38, UI_TEXT_MAIN, true);
+        if (race.newTotalRecord) {
+            DrawRectangleRounded({card.x + 140, card.y + 84, 300, 34}, 0.4f, 6, {34, 197, 94, 235});
+            DrawUiTextCentered("NOVÝ REKORD 3 KOL!", {card.x + 140, card.y + 84, 300, 34}, 19, UI_BG_DARK, true);
+        }
+        DrawUiTextCentered(TextFormat("Celkový čas (%d kola):  %s", race.targetLaps, FormatLapTime(race.totalFinishTime)),
+                           {card.x, card.y + 140, card.width, 36}, 26, UI_ACCENT_2, true);
+        DrawUiTextCentered(TextFormat("Rekord časovky:  %s", FormatLapTime(race.savedBestTotal)),
+                           {card.x, card.y + 182, card.width, 30}, 20, UI_TEXT_MUTED);
+        DrawUiTextCentered(TextFormat("Nejlepší kolo:  %s", FormatLapTime(race.bestLapTime)),
+                           {card.x, card.y + 220, card.width, 32}, 22, Color{74, 222, 128, 255}, true);
+        DrawUiTextCentered(TextFormat("Maximální rychlost:  %d km/h", static_cast<int>(std::round(race.maxSpeedKmh))),
+                           {card.x, card.y + 258, card.width, 30}, 21, UI_TEXT_MAIN);
+        DrawLineEx({card.x + 48, card.y + 306}, {card.x + card.width - 48, card.y + 306}, 1.5f, {51, 65, 85, 255});
+        DrawUiTextCentered("R  –  Jet časovku znovu (s Ghostem)", {card.x, card.y + 324, card.width, 30}, 21, UI_TEXT_MAIN, true);
+        DrawUiTextCentered("ENTER / SPACE  –  Pokračovat volnou jízdou", {card.x, card.y + 358, card.width, 30}, 20, UI_ACCENT_2);
+        DrawUiTextCentered("ESC  –  Zpět do detailu motocyklu", {card.x, card.y + 392, card.width, 30}, 20, UI_TEXT_MUTED);
+        return;
+    }
 
     // Překryvné okno pauzy (klávesa P).
     if (race.paused) {

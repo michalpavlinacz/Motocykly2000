@@ -243,12 +243,12 @@ void EngineAudio::Update(float rpm, bool throttle, bool enabled,
                     out += grassFilter * 0.24f * intensity;
                 }
 
-                // Aerodynamický šum větru podle rychlosti (zřetelně slyšitelný i bez tunelu).
-                if (speedKmh > 20.0f) {
-                    float wNorm = std::min(1.0f, (speedKmh - 20.0f) / 180.0f);
-                    float wGain = (wNorm * 0.14f + wNorm * wNorm * 0.24f) * (1.0f - tunnelBlend * 0.30f);
+                // Aerodynamický šum větru podle rychlosti (jemný, aby nepřehlušil motor).
+                if (speedKmh > 25.0f) {
+                    float wNorm = std::min(1.0f, (speedKmh - 25.0f) / 185.0f);
+                    float wGain = (wNorm * 0.03f + wNorm * wNorm * 0.07f) * (1.0f - tunnelBlend * 0.30f);
                     float wn = NextNoise();
-                    float lpCoeff = 0.80f - wNorm * 0.22f + tunnelBlend * 0.10f;
+                    float lpCoeff = 0.84f - wNorm * 0.18f + tunnelBlend * 0.08f;
                     windFilter = windFilter * lpCoeff + wn * (1.0f - lpCoeff);
                     out += windFilter * wGain;
                 }
