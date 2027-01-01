@@ -539,7 +539,8 @@ void DrawHorizonBackdrop(const RaceState& race, float horizonY) {
     // Slunce se září (nejpomalejší paralaxa).
     float sunX = WrapX(1020.0f + race.horizonPan * 0.45f, static_cast<float>(VIRT_W + 240), -120.0f);
     float sunY = std::max(56.0f, horizonY - 210.0f);
-    DrawCircleGradient({sunX, sunY}, 105.0f, {255, 248, 205, 220}, {255, 210, 110, 0});
+    DrawCircleGradient(static_cast<int>(sunX), static_cast<int>(sunY), 105.0f,
+                       {255, 248, 205, 220}, {255, 210, 110, 0});
     DrawCircleV({sunX, sunY}, 28.0f, {255, 252, 230, 245});
 
     // Mraky na obloze (pomalý pohyb větrem + lehká paralaxa).

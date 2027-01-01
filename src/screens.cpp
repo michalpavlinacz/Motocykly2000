@@ -22,6 +22,8 @@ constexpr Rectangle kBtnNextModel    = {1080, 316, 152, 36};
 constexpr Rectangle kBtnPrevTrack    = {904, 584, 152, 36};
 constexpr Rectangle kBtnNextTrack    = {1080, 584, 152, 36};
 constexpr Rectangle kBtnStartRace    = {884, 850, 368, 80};
+constexpr Rectangle kBtnMotoParams   = {730, 20, 214, 44};
+constexpr Rectangle kBtnCloseParams  = {490, 790, 300, 56};
 
 void UpdateDemo(AppContext& app) {
     if (app.demoStartTime < 0.0) {
@@ -286,6 +288,12 @@ void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
         return;
     }
 
+    if (IsUiClicked(kBtnMotoParams, mouseHD)) {
+        app.showParamsModal = true;
+        if (!app.soundMuted) app.audio.Beep(880.0f, 0.04f);
+        return;
+    }
+
     if (IsUiClicked(kBtnStartRace, mouseHD)) {
         if (!app.soundMuted) app.audio.Beep(1175.0f, 0.07f);
         app.EnterRace();
@@ -403,6 +411,10 @@ void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
     }
 
     DrawUiButton(kBtnStartRace, "VYRAZIT NA TRAŤ", mouseHD, UI_ACCENT, {255, 75, 90, 255}, WHITE, WHITE, 28.0f, 0.2f);
+
+    if (app.showParamsModal) {
+        DrawMotoParamsModal(app.currentMoto);
+    }
 }
 
 void UpdateScreensaver(AppContext& app, float dt) {
