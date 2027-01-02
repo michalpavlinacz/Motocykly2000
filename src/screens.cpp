@@ -282,11 +282,14 @@ void DrawTrackRecordsModal(const AppContext& app, const TrackInfo& track, Vector
 
     DrawRectangleRounded({192, 190, 896, 42}, 0.12f, 6, {15, 18, 24, 255});
     DrawUiText("#", 212, 201, 18, UI_TEXT_MUTED, true);
-    DrawUiText("MODEL", 270, 201, 18, UI_TEXT_MUTED, true);
-    DrawUiText("NEJLEPŠÍ KOLO", 910, 201, 18, UI_TEXT_MUTED, true);
+    DrawUiText("MODEL", 256, 201, 16, UI_TEXT_MUTED, true);
+    DrawUiText("KOLO", 570, 201, 14, UI_TEXT_MUTED, true);
+    DrawUiText("PRŮMĚR km/h", 732, 201, 14, UI_TEXT_MUTED, true);
+    DrawUiText("MAX km/h", 934, 201, 14, UI_TEXT_MUTED, true);
 
     constexpr int rowY = 238;
     constexpr int rowHeight = 36;
+    const float trackLengthKm = track.TotalLengthKm();
     DrawRectangleRounded({192, 236, 896, 510}, 0.08f, 8, {15, 18, 24, 180});
     if (app.trackLapRecords.empty()) {
         DrawUiTextCentered("Tato trať zatím nemá uložené časy kol.",
@@ -303,14 +306,25 @@ void DrawTrackRecordsModal(const AppContext& app, const TrackInfo& track, Vector
 
             int tenths = static_cast<int>(std::round(record.bestLap * 10.0));
             const char* lapText = TextFormat("%02d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10);
+            int avgSpeed = (trackLengthKm > 0.0f)
+                ? static_cast<int>(std::round(trackLengthKm / (record.bestLap / 3600.0)))
+                : 0;
+            const char* avgText = (avgSpeed > 0) ? TextFormat("%d", avgSpeed) : "--";
+            const char* maxText = (record.maxSpeedKmh > 0.0f)
+                ? TextFormat("%d", static_cast<int>(std::round(record.maxSpeedKmh)))
+                : "--";
             Color rowColor = index == 0 ? Color{74, 222, 128, 255} : UI_TEXT_MAIN;
             DrawUiText(TextFormat("%d.", static_cast<int>(index + 1)),
                        216, static_cast<float>(rowY + row * rowHeight + 7), 18,
                        index == 0 ? Color{74, 222, 128, 255} : UI_TEXT_MUTED, index == 0);
-            DrawUiText(record.model.c_str(), 270, static_cast<float>(rowY + row * rowHeight + 7),
-                       19, rowColor, index == 0);
-            DrawUiText(lapText, 928, static_cast<float>(rowY + row * rowHeight + 7),
-                       19, rowColor, true);
+            DrawUiText(record.model.c_str(), 256, static_cast<float>(rowY + row * rowHeight + 7),
+                       17, rowColor, index == 0);
+            DrawUiText(lapText, 570, static_cast<float>(rowY + row * rowHeight + 7),
+                       17, rowColor, true);
+            DrawUiText(avgText, 775, static_cast<float>(rowY + row * rowHeight + 7),
+                       17, rowColor, true);
+            DrawUiText(maxText, 970, static_cast<float>(rowY + row * rowHeight + 7),
+                       17, rowColor, true);
         }
     }
 

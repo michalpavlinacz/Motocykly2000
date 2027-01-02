@@ -227,9 +227,10 @@ void SaveTrackBestGhost(const TrackInfo* track, const std::string& modelKey, int
 }
 
 void LoadRaceRecord(const TrackInfo* track, const MotoData& moto,
-                    double& outBestLap, double& outBestTotal) {
+                    double& outBestLap, double& outBestTotal, float& outBestLapMaxSpeed) {
     outBestLap = 0.0;
     outBestTotal = 0.0;
+    outBestLapMaxSpeed = 0.0f;
     std::string key = MakeRecordKey(track, moto);
 #ifdef __EMSCRIPTEN__
     char buf[128] = {};
@@ -243,8 +244,13 @@ void LoadRaceRecord(const TrackInfo* track, const MotoData& moto,
     }, key.c_str(), buf, static_cast<int>(sizeof(buf)));
     if (len > 0) {
         std::istringstream iss(buf);
-        char sep = 0;
-        iss >> outBestLap >> sep >> outBestTotal;
+        char sep1 = 0, sep2 = 0;
+        if (iss >> outBestLap >> sep1 >> outBestTotal && sep1 == ',') {
+            double maxSpeed = 0.0;
+            if (iss >> sep2 >> maxSpeed && sep2 == ',' && std::isfinite(maxSpeed) && maxSpeed > 0.0) {
+                outBestLapMaxSpeed = static_cast<float>(maxSpeed);
+            }
+        }
     }
 #else
     std::ifstream f("records.txt");
@@ -254,8 +260,13 @@ void LoadRaceRecord(const TrackInfo* track, const MotoData& moto,
     while (std::getline(f, line)) {
         if (line.rfind(prefix, 0) == 0) {
             std::istringstream iss(line.substr(prefix.size()));
-            char sep = 0;
-            iss >> outBestLap >> sep >> outBestTotal;
+            char sep1 = 0, sep2 = 0;
+            if (iss >> outBestLap >> sep1 >> outBestTotal && sep1 == ',') {
+                double maxSpeed = 0.0;
+                if (iss >> sep2 >> maxSpeed && sep2 == ',' && std::isfinite(maxSpeed) && maxSpeed > 0.0) {
+                    outBestLapMaxSpeed = static_cast<float>(maxSpeed);
+                }
+            }
             break;
         }
     }
@@ -263,10 +274,11 @@ void LoadRaceRecord(const TrackInfo* track, const MotoData& moto,
 }
 
 void SaveRaceRecord(const TrackInfo* track, const MotoData& moto,
-                    double bestLap, double bestTotal) {
+                    double bestLap, double bestTotal, float bestLapMaxSpeed) {
     std::string key = MakeRecordKey(track, moto);
 #ifdef __EMSCRIPTEN__
-    std::string val = std::to_string(bestLap) + "," + std::to_string(bestTotal);
+    std::string val = std::to_string(bestLap) + "," + std::to_string(bestTotal) +
+                      "," + std::to_string(bestLapMaxSpeed);
     EM_ASM({
         var k = UTF8ToString($0);
         var v = UTF8ToString($1);
@@ -281,7 +293,8 @@ void SaveRaceRecord(const TrackInfo* track, const MotoData& moto,
         std::string line;
         while (std::getline(f, line)) {
             if (line.rfind(prefix, 0) == 0) {
-                lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal));
+                lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal) +
+                                "," + std::to_string(bestLapMaxSpeed));
                 updated = true;
             } else if (!line.empty()) {
                 lines.push_back(line);
@@ -289,7 +302,8 @@ void SaveRaceRecord(const TrackInfo* track, const MotoData& moto,
         }
     }
     if (!updated) {
-        lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal));
+        lines.push_back(prefix + std::to_string(bestLap) + "," + std::to_string(bestTotal) +
+                        "," + std::to_string(bestLapMaxSpeed));
     }
     std::ofstream out("records.txt", std::ios::trunc);
     for (const auto& l : lines) out << l << '\n';
@@ -891,12 +905,15 @@ std::vector<TrackLapRecord> GetTrackLapRecords(const TrackInfo* track) {
     std::vector<TrackLapRecord> records;
     if (!track) return records;
 
-    std::unordered_map<std::string, double> bestByModel;
+    std::unordered_map<std::string, TrackLapRecord> bestByModel;
     const std::string trackName = MakeTrackKey(track);
-    auto consider = [&](const std::string& model, double lap) {
+    auto consider = [&](const std::string& model, double lap, float maxSpeed) {
         if (model.empty() || !std::isfinite(lap) || lap <= 0.0) return;
+        if (!std::isfinite(maxSpeed) || maxSpeed <= 0.0f) maxSpeed = 0.0f;
         auto it = bestByModel.find(model);
-        if (it == bestByModel.end() || lap < it->second) bestByModel[model] = lap;
+        if (it == bestByModel.end() || lap < it->second.bestLap) {
+            bestByModel[model] = {model, lap, maxSpeed};
+        }
     };
 
 #ifdef __EMSCRIPTEN__
@@ -953,8 +970,12 @@ std::vector<TrackLapRecord> GetTrackLapRecords(const TrackInfo* track) {
         if (tab == std::string::npos) continue;
         std::istringstream value(line.substr(tab + 1));
         double lap = 0.0, total = 0.0;
-        char sep = 0;
-        if (value >> lap >> sep >> total && sep == ',') consider(line.substr(0, tab), lap);
+        double maxSpeed = 0.0;
+        char sep1 = 0, sep2 = 0;
+        if (value >> lap >> sep1 >> total && sep1 == ',') {
+            if (value >> sep2 >> maxSpeed && sep2 != ',') continue;
+            consider(line.substr(0, tab), lap, static_cast<float>(maxSpeed));
+        }
     }
 #else
     std::ifstream input("records.txt");
@@ -967,16 +988,19 @@ std::vector<TrackLapRecord> GetTrackLapRecords(const TrackInfo* track) {
             if (separator == std::string::npos) continue;
             std::istringstream value(line.substr(separator + 1));
             double lap = 0.0, total = 0.0;
-            char sep = 0;
-            if (value >> lap >> sep >> total && sep == ',') {
-                consider(line.substr(prefix.size(), separator - prefix.size()), lap);
+            double maxSpeed = 0.0;
+            char sep1 = 0, sep2 = 0;
+            if (value >> lap >> sep1 >> total && sep1 == ',') {
+                if (value >> sep2 >> maxSpeed && sep2 != ',') continue;
+                consider(line.substr(prefix.size(), separator - prefix.size()),
+                         lap, static_cast<float>(maxSpeed));
             }
         }
     }
 #endif
 
     records.reserve(bestByModel.size());
-    for (const auto& entry : bestByModel) records.push_back({entry.first, entry.second});
+    for (const auto& entry : bestByModel) records.push_back(entry.second);
     std::sort(records.begin(), records.end(), [](const TrackLapRecord& a, const TrackLapRecord& b) {
         if (a.bestLap != b.bestLap) return a.bestLap < b.bestLap;
         return a.model < b.model;
@@ -1031,6 +1055,7 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
     race.lastLapTime    = 0.0;
     race.bestLapTime    = 0.0;
     race.maxSpeedKmh    = 0.0f;
+    race.currentLapMaxSpeedKmh = 0.0f;
     race.lapBannerTimer = 0.0f;
     race.lapBannerIsBest = false;
     race.timeAttackMode = timeAttack;
@@ -1080,7 +1105,8 @@ void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
         race.bestLapGhost = race.globalBestLapGhost;
         race.ghostByKey[race.activeRecordKey] = race.bestLapGhost;
     }
-    LoadRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+    LoadRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal,
+                   race.savedBestLapMaxSpeedKmh);
     if (race.savedBestLap > 0.0) {
         race.bestLapTime = race.savedBestLap;
     }
@@ -1469,6 +1495,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
     if (race.roadScroll >= 1.0f) race.roadScroll -= 1.0f;
     race.km += race.rychlost * (dt / 3600.0f);
     race.maxSpeedKmh = std::max(race.maxSpeedKmh, race.rychlost);
+    race.currentLapMaxSpeedKmh = std::max(race.currentLapMaxSpeedKmh, race.rychlost);
     race.lapBannerTimer = std::max(0.0f, race.lapBannerTimer - dt);
 
     if (track) {
@@ -1499,6 +1526,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
             if (newLap > race.currentLap) {
                 double now = GetTime();
                 double lapTime = now - race.lapStartTime;
+                float lapMaxSpeed = race.currentLapMaxSpeedKmh;
                 if (!race.currentLapGhost.empty()) {
                     GhostSample finish = race.currentLapGhost.back();
                     finish.time = static_cast<float>(lapTime);
@@ -1519,9 +1547,11 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
                 if (isBestLap) {
                     race.bestLapTime = lapTime;
                     race.savedBestLap = lapTime;
+                    race.savedBestLapMaxSpeedKmh = lapMaxSpeed;
                     race.bestLapGhost = race.currentLapGhost;
                     race.ghostByKey[race.activeRecordKey] = race.currentLapGhost;
-                    SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+                    SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal,
+                                   race.savedBestLapMaxSpeedKmh);
                 }
                 if ((isBestLap || isTrackRecord) && race.currentLapGhost.size() >= 2) {
                     SaveTrackBestGhost(track,
@@ -1547,6 +1577,7 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
                 race.currentLapGhost.clear();
                 race.ghostSampleTimer = 0.0f;
                 race.lapStartTime = now;
+                race.currentLapMaxSpeedKmh = 0.0f;
                 race.currentLap = newLap;
                 race.lapBannerTimer = 3.5f;
 
@@ -1556,7 +1587,8 @@ bool UpdateRace(RaceState& race, const MotoData& moto, const TrackInfo* track,
                     race.newTotalRecord = (race.savedBestTotal <= 0.0 || race.totalFinishTime < race.savedBestTotal);
                     if (race.newTotalRecord) {
                         race.savedBestTotal = race.totalFinishTime;
-                        SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal);
+                        SaveRaceRecord(track, moto, race.savedBestLap, race.savedBestTotal,
+                                       race.savedBestLapMaxSpeedKmh);
                     }
                     audio.Beep(race.newTotalRecord ? 1318.0f : 988.0f, 0.22f);
                 } else {
