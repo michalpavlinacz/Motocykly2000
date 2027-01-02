@@ -887,6 +887,103 @@ TrackRecordSummary GetTrackRecordSummary(const TrackInfo* track, const MotoData&
     return sum;
 }
 
+std::vector<TrackLapRecord> GetTrackLapRecords(const TrackInfo* track) {
+    std::vector<TrackLapRecord> records;
+    if (!track) return records;
+
+    std::unordered_map<std::string, double> bestByModel;
+    const std::string trackName = MakeTrackKey(track);
+    auto consider = [&](const std::string& model, double lap) {
+        if (model.empty() || !std::isfinite(lap) || lap <= 0.0) return;
+        auto it = bestByModel.find(model);
+        if (it == bestByModel.end() || lap < it->second) bestByModel[model] = lap;
+    };
+
+#ifdef __EMSCRIPTEN__
+    const std::string prefix = "motocykly2000_rec_" + trackName + "|";
+    int len = EM_ASM_INT({
+        try {
+            var prefix = UTF8ToString($0);
+            var entries = [];
+            for (var i = 0; i < localStorage.length; ++i) {
+                var key = localStorage.key(i);
+                if (key && key.indexOf(prefix) === 0) {
+                    entries.push(key.substring(prefix.length) + '\t' + (localStorage.getItem(key) || ""));
+                }
+            }
+            return lengthBytesUTF8(entries.join('\n'));
+        } catch (err) {
+            console.error("Could not read motorcycle records:", err);
+            return -1;
+        }
+    }, prefix.c_str());
+    if (len < 0) {
+        TraceLog(LOG_WARNING, "Could not read motorcycle records from localStorage.");
+        return records;
+    }
+    std::string data(static_cast<size_t>(len) + 1, '\0');
+    int copied = EM_ASM_INT({
+        try {
+            var prefix = UTF8ToString($0);
+            var entries = [];
+            for (var i = 0; i < localStorage.length; ++i) {
+                var key = localStorage.key(i);
+                if (key && key.indexOf(prefix) === 0) {
+                    entries.push(key.substring(prefix.length) + '\t' + (localStorage.getItem(key) || ""));
+                }
+            }
+            var joined = entries.join('\n');
+            var out = stringToUTF8Array(joined, HEAPU8, $1, $2);
+            HEAPU8[$1 + out] = 0;
+            return out;
+        } catch (err) {
+            console.error("Could not read motorcycle records:", err);
+            return -1;
+        }
+    }, prefix.c_str(), data.data(), static_cast<int>(data.size()));
+    if (copied < 0) {
+        TraceLog(LOG_WARNING, "Could not read motorcycle records from localStorage.");
+        return records;
+    }
+    data.resize(static_cast<size_t>(copied));
+    std::istringstream input(data);
+    std::string line;
+    while (std::getline(input, line)) {
+        size_t tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        std::istringstream value(line.substr(tab + 1));
+        double lap = 0.0, total = 0.0;
+        char sep = 0;
+        if (value >> lap >> sep >> total && sep == ',') consider(line.substr(0, tab), lap);
+    }
+#else
+    std::ifstream input("records.txt");
+    if (input.is_open()) {
+        const std::string prefix = trackName + "|";
+        std::string line;
+        while (std::getline(input, line)) {
+            if (line.rfind(prefix, 0) != 0) continue;
+            size_t separator = line.find('|', prefix.size());
+            if (separator == std::string::npos) continue;
+            std::istringstream value(line.substr(separator + 1));
+            double lap = 0.0, total = 0.0;
+            char sep = 0;
+            if (value >> lap >> sep >> total && sep == ',') {
+                consider(line.substr(prefix.size(), separator - prefix.size()), lap);
+            }
+        }
+    }
+#endif
+
+    records.reserve(bestByModel.size());
+    for (const auto& entry : bestByModel) records.push_back({entry.first, entry.second});
+    std::sort(records.begin(), records.end(), [](const TrackLapRecord& a, const TrackLapRecord& b) {
+        if (a.bestLap != b.bestLap) return a.bestLap < b.bestLap;
+        return a.model < b.model;
+    });
+    return records;
+}
+
 void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,
               const TrackInfo* track, bool timeAttack) {
     LoadVgaPalette("barvy.pal");

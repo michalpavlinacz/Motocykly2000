@@ -97,7 +97,13 @@ struct TrackRecordSummary {
     std::string trackBestModel;
 };
 
+struct TrackLapRecord {
+    std::string model;
+    double bestLap = 0.0;
+};
+
 TrackRecordSummary GetTrackRecordSummary(const TrackInfo* track, const MotoData& moto);
+std::vector<TrackLapRecord> GetTrackLapRecords(const TrackInfo* track);
 
 // Inicializuje stav jízdy, načte sprity a uložené Ghosty/rekordy a nastaví režim Časovky.
 void InitRace(RaceState& race, const MotoData& moto, EngineAudio& audio,

@@ -73,6 +73,8 @@ struct AppContext {
     MotoData currentMoto;
     std::vector<std::string> currentInfLines;
     Texture2D subMotoTex{};
+    std::vector<TrackLapRecord> trackLapRecords;
+    int trackRecordsScroll = 0;
 
     // Spořič obrazovky (SCREENSAVER)
     struct LinePoint { float x, y, angle; };
@@ -85,6 +87,7 @@ struct AppContext {
     bool soundMuted = false;
     bool showHelpModal = false;
     bool showParamsModal = false;
+    bool showTrackRecordsModal = false;
 
     // Správa motocyklů (MANAGE_MOTO)
     ManageMotoState manage;
