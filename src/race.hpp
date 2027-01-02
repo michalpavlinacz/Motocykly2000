@@ -42,6 +42,7 @@ struct RaceState {
     double lastLapTime   = 0.0;
     double bestLapTime   = 0.0;
     float maxSpeedKmh    = 0.0f;
+    float currentLapMaxSpeedKmh = 0.0f;
     float lapBannerTimer = 0.0f;
     bool lapBannerIsBest = false;
     float speedNeutral = 0.0f;  // Setrvačná rychlost při jízdě na neutrál
@@ -68,6 +69,7 @@ struct RaceState {
     bool raceFinished        = false;
     double totalFinishTime   = 0.0;
     double savedBestLap      = 0.0;
+    float savedBestLapMaxSpeedKmh = 0.0f;
     double savedBestTotal    = 0.0;
     bool newTotalRecord      = false;
     std::vector<GhostSample> currentLapGhost;
@@ -100,6 +102,7 @@ struct TrackRecordSummary {
 struct TrackLapRecord {
     std::string model;
     double bestLap = 0.0;
+    float maxSpeedKmh = 0.0f;
 };
 
 TrackRecordSummary GetTrackRecordSummary(const TrackInfo* track, const MotoData& moto);
