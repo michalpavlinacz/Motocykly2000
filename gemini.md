@@ -53,6 +53,7 @@ Aplikace (`AppContext`) přepíná mezi 5 hlavními stavy:
 - **Fyzika a převody (`MotoData`):** ze souboru `.dat` načítá primární/sekundární převod, převodové stupně, rozměr pneumatiky/ráfku a otáčky (`c_ot`, `max_ot`). Z obvodu kola a převodů počítá převodové konstanty `konst[n]`, takže platí `rychlost = otacky * konst[stupen]`.
 - **Zvuk (`EngineAudio`):** procedurální syntéza přes `AudioStream` (44100 Hz, 16bit mono) bez externích WAV/MP3 souborů – generuje zvuk motoru podle RPM a plynu, pípání v menu i efekt poruchy/přehřátí motoru.
 - **Ghost rekordy:** nejlepší záznam kola každého modelu se ukládá do `ghosts.txt` na desktopu nebo do `localStorage` na webu. Při startu závodu se najde model s nejlepším časem tratě a vykreslí se jeho duch výraznějším zvýrazněním; uložené `typ_m` vybere správnou sadu spritů (chopper, silniční nebo cross/enduro).
+- **Tabulka rekordů:** `GetTrackLapRecords` načítá a řadí nejlepší časy jednotlivých modelů pro vybranou trať z `records.txt` nebo `localStorage`. Tabulka v detailu motocyklu se otevírá tlačítkem a umí posouvání pro delší seznamy.
 
 ### 4. Rozdíly mezi Windows a Web verzí (`#ifdef __EMSCRIPTEN__`)
 - Na webu běží smyčka přes `emscripten_set_main_loop_arg`, velikost okna se bere z `window.innerWidth` / `window.innerHeight` a velikost audio bufferu je zvětšená (`2048` oproti `1024`).

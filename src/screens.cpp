@@ -19,11 +19,13 @@ constexpr Rectangle kBtnClose        = {1210, 16, 50, 44};
 constexpr Rectangle kBtnManageMoto   = {870, 850, 380, 70};
 constexpr Rectangle kBtnPrevModel    = {904, 316, 152, 36};
 constexpr Rectangle kBtnNextModel    = {1080, 316, 152, 36};
-constexpr Rectangle kBtnPrevTrack    = {904, 584, 152, 36};
-constexpr Rectangle kBtnNextTrack    = {1080, 584, 152, 36};
+constexpr Rectangle kBtnPrevTrack    = {904, 592, 152, 32};
+constexpr Rectangle kBtnNextTrack    = {1080, 592, 152, 32};
+constexpr Rectangle kBtnTrackRecords = {904, 562, 328, 26};
 constexpr Rectangle kBtnStartRace    = {884, 850, 368, 80};
 constexpr Rectangle kBtnMotoParams   = {730, 20, 214, 44};
 constexpr Rectangle kBtnCloseParams  = {490, 790, 300, 56};
+constexpr int kTrackRecordVisibleRows = 14;
 
 void UpdateDemo(AppContext& app) {
     if (app.demoStartTime < 0.0) {
@@ -271,8 +273,82 @@ void DrawMotoParamsModal(const MotoData& moto) {
     DrawUiTextCentered("ZAVŘÍT", kBtnCloseParams, 22, WHITE, true);
 }
 
+void DrawTrackRecordsModal(const AppContext& app, const TrackInfo& track, Vector2 mouseHD) {
+    DrawRectangle(0, 0, VIRT_W, VIRT_H, {10, 12, 18, 230});
+    DrawRectangleRounded({160, 80, 960, 800}, 0.04f, 10, UI_CARD_BG);
+    DrawRectangleLinesEx({160, 80, 960, 800}, 2.0f, UI_ACCENT_2);
+    DrawUiText(TextFormat("REKORDY KOL // %s", track.name.c_str()), 200, 108, 32, UI_ACCENT_2, true);
+    DrawUiText("Nejlepší čas každého modelu na této trati", 200, 151, 19, UI_TEXT_MUTED);
+
+    DrawRectangleRounded({192, 190, 896, 42}, 0.12f, 6, {15, 18, 24, 255});
+    DrawUiText("#", 212, 201, 18, UI_TEXT_MUTED, true);
+    DrawUiText("MODEL", 270, 201, 18, UI_TEXT_MUTED, true);
+    DrawUiText("NEJLEPŠÍ KOLO", 910, 201, 18, UI_TEXT_MUTED, true);
+
+    constexpr int rowY = 238;
+    constexpr int rowHeight = 36;
+    DrawRectangleRounded({192, 236, 896, 510}, 0.08f, 8, {15, 18, 24, 180});
+    if (app.trackLapRecords.empty()) {
+        DrawUiTextCentered("Tato trať zatím nemá uložené časy kol.",
+                           {192, 236, 896, 510}, 23, UI_TEXT_MUTED);
+    } else {
+        for (int row = 0; row < kTrackRecordVisibleRows; ++row) {
+            size_t index = static_cast<size_t>(app.trackRecordsScroll + row);
+            if (index >= app.trackLapRecords.size()) break;
+            const TrackLapRecord& record = app.trackLapRecords[index];
+            Rectangle box = {204, static_cast<float>(rowY + row * rowHeight),
+                             872, 32};
+            if (index == 0) DrawRectangleRounded(box, 0.12f, 6, {34, 197, 94, 42});
+            else if (row % 2 == 1) DrawRectangleRounded(box, 0.12f, 6, {255, 255, 255, 10});
+
+            int tenths = static_cast<int>(std::round(record.bestLap * 10.0));
+            const char* lapText = TextFormat("%02d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10);
+            Color rowColor = index == 0 ? Color{74, 222, 128, 255} : UI_TEXT_MAIN;
+            DrawUiText(TextFormat("%d.", static_cast<int>(index + 1)),
+                       216, static_cast<float>(rowY + row * rowHeight + 7), 18,
+                       index == 0 ? Color{74, 222, 128, 255} : UI_TEXT_MUTED, index == 0);
+            DrawUiText(record.model.c_str(), 270, static_cast<float>(rowY + row * rowHeight + 7),
+                       19, rowColor, index == 0);
+            DrawUiText(lapText, 928, static_cast<float>(rowY + row * rowHeight + 7),
+                       19, rowColor, true);
+        }
+    }
+
+    int firstShown = app.trackLapRecords.empty() ? 0 : app.trackRecordsScroll + 1;
+    int lastShown = std::min(static_cast<int>(app.trackLapRecords.size()),
+                             app.trackRecordsScroll + kTrackRecordVisibleRows);
+    DrawUiText(TextFormat("%d-%d z %d modelů", firstShown, lastShown,
+                          static_cast<int>(app.trackLapRecords.size())),
+               200, 755, 17, UI_TEXT_MUTED);
+    if (app.trackLapRecords.size() > kTrackRecordVisibleRows) {
+        DrawUiText("Kolečko myši nebo šipky nahoru/dolů: posun tabulky",
+                   470, 755, 17, UI_TEXT_MUTED);
+    }
+    DrawUiButton(kBtnCloseParams, "ZAVŘÍT", mouseHD, UI_ACCENT, {255, 75, 90, 255},
+                 WHITE, WHITE, 22.0f, 0.2f);
+}
+
 void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
     app.audio.Update(0.0f, false, !app.soundMuted);
+
+    if (app.showTrackRecordsModal) {
+        if (IsKeyPressed(KEY_ESCAPE) || IsMouseButtonPressed(MOUSE_RIGHT_BUTTON) ||
+            IsUiClicked(kBtnCloseParams, mouseHD)) {
+            app.showTrackRecordsModal = false;
+            if (!app.soundMuted) app.audio.Beep(440.0f, 0.04f);
+            return;
+        }
+        int maxScroll = std::max(0, static_cast<int>(app.trackLapRecords.size()) -
+                                    kTrackRecordVisibleRows);
+        float wheel = GetMouseWheelMove();
+        if (wheel != 0.0f) {
+            app.trackRecordsScroll = std::clamp(
+                app.trackRecordsScroll - static_cast<int>(std::round(wheel)), 0, maxScroll);
+        }
+        if (IsKeyPressed(KEY_UP)) app.trackRecordsScroll = std::max(0, app.trackRecordsScroll - 1);
+        if (IsKeyPressed(KEY_DOWN)) app.trackRecordsScroll = std::min(maxScroll, app.trackRecordsScroll + 1);
+        return;
+    }
 
     if (app.showParamsModal) {
         if (IsKeyPressed(KEY_ESCAPE) || IsMouseButtonPressed(MOUSE_RIGHT_BUTTON) || IsMouseButtonPressed(MOUSE_LEFT_BUTTON)) {
@@ -290,6 +366,15 @@ void UpdateSubmenu(AppContext& app, Vector2 mouseHD) {
 
     if (IsUiClicked(kBtnMotoParams, mouseHD)) {
         app.showParamsModal = true;
+        if (!app.soundMuted) app.audio.Beep(880.0f, 0.04f);
+        return;
+    }
+
+    if (IsUiClicked(kBtnTrackRecords, mouseHD) && !app.tracks.empty()) {
+        const TrackInfo& track = app.tracks[app.selectedTrackIdx];
+        app.trackLapRecords = GetTrackLapRecords(&track);
+        app.trackRecordsScroll = 0;
+        app.showTrackRecordsModal = true;
         if (!app.soundMuted) app.audio.Beep(880.0f, 0.04f);
         return;
     }
@@ -394,8 +479,12 @@ void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
             DrawUiText("Rekord tratě: zatím bez času", 904, 528, 15, UI_TEXT_MUTED);
         }
     }
-    DrawUiButton(kBtnPrevTrack, "< Trať", mouseHD, UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f);
-    DrawUiButton(kBtnNextTrack, "Trať >", mouseHD, UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 20.0f);
+    DrawUiButton(kBtnTrackRecords, "VŠECHNY REKORDY KOL", mouseHD,
+                 UI_CARD_HOVER, UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 17.0f);
+    DrawUiButton(kBtnPrevTrack, "< Trať", mouseHD, UI_CARD_HOVER,
+                 UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 18.0f);
+    DrawUiButton(kBtnNextTrack, "Trať >", mouseHD, UI_CARD_HOVER,
+                 UI_ACCENT_2, UI_TEXT_MAIN, UI_BG_DARK, 18.0f);
 
     // Maximální rychlosti na jednotlivé stupně při c_ot
     DrawRectangleRounded({884, 636, 368, 190}, 0.06f, 8, UI_CARD_BG);
@@ -414,6 +503,8 @@ void DrawSubmenu(const AppContext& app, Vector2 mouseHD) {
 
     if (app.showParamsModal) {
         DrawMotoParamsModal(app.currentMoto);
+    } else if (app.showTrackRecordsModal && !app.tracks.empty()) {
+        DrawTrackRecordsModal(app, app.tracks[app.selectedTrackIdx], mouseHD);
     }
 }
 
